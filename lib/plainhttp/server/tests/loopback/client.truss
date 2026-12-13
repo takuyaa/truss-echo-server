@@ -1,0 +1,187 @@
+// The client half of the loopback test. It runs in a forked worker and talks
+// to the server over real sockets. Each failure has its own exit status.
+
+function after(delay: UnsignedWord) -> UnsignedWord imports C = Clock effects { host_io } {
+    match C.monotonic_nanoseconds() {
+        Reading(now) => if delay <= 18446744073709551615 - now { now + delay } else { 0 },
+        ClockUnavailable => 0,
+    }
+}
+
+function connect(port: UInt16) -> T.Stream imports T = Tcp effects { host_io } {
+    T.connect_ipv4(T.ipv4(127, 0, 0, 1), port, after(2000000000))
+}
+
+function transmit(stream: &mutable T.Stream, bytes: &Slice<UInt8>) -> Bool
+    imports T = Tcp effects { host_io, read(stream), write(stream), read(bytes) }
+{
+    let deadline = after(2000000000)
+    let mutable sent: UnsignedWord = 0
+    while sent < bytes.len {
+        match T.send_until(stream, &bytes[sent..bytes.len], deadline) {
+            Transferred(count) => {
+                if count == 0 or count > bytes.len - sent { return false }
+                sent = sent + count
+            },
+            PeerClosed => { return false },
+            TransferTimedOut => { return false },
+            TransferFailed(_) => { return false },
+        };
+    }
+    true
+}
+
+function receive_exactly(stream: &mutable T.Stream, output: &mutable Slice<UInt8>) -> Bool
+    imports T = Tcp effects { host_io, read(stream), write(stream), write(output) }
+{
+    let deadline = after(2000000000)
+    let mutable seen: UnsignedWord = 0
+    while seen < output.len {
+        match T.receive_until(stream, &mutable output[seen..output.len], deadline) {
+            Transferred(count) => {
+                if count == 0 or count > output.len - seen { return false }
+                seen = seen + count
+            },
+            PeerClosed => { return false },
+            TransferTimedOut => { return false },
+            TransferFailed(_) => { return false },
+        };
+    }
+    true
+}
+
+// Read exactly as many bytes as the expected wire image and compare them.
+function expect(stream: &mutable T.Stream, wire: &Slice<UInt8>) -> Bool
+    imports T = Tcp, B = Bytes effects { host_io, read(stream), write(stream), read(wire) }
+{
+    let mutable captured: [UInt8; 512] = [0; 512]
+    if wire.len > captured.len { return false }
+    receive_exactly(stream, &mutable captured[0..wire.len]) and B.starts_with(&captured[0..wire.len], 0, wire)
+}
+
+// A reply is the given head fields, a Date field whose value changes from
+// run to run, the blank line, and the body.
+function expect_reply(stream: &mutable T.Stream, head: &Slice<UInt8>, body: &Slice<UInt8>) -> Bool
+    imports T = Tcp, B = Bytes effects { host_io, read(stream), write(stream), read(head), read(body) }
+{
+    let mutable date: [UInt8; 39] = [0; 39]
+    expect(stream, head) and receive_exactly(stream, &mutable date)
+        and B.starts_with(&date, 0, &"Date: ") and B.starts_with(&date, 31, &" GMT\r\n\r\n")
+        and expect(stream, body)
+}
+
+function sees_end(stream: &mutable T.Stream) -> Bool imports T = Tcp effects { host_io, read(stream), write(stream) } {
+    let mutable byte: [UInt8; 1] = [0; 1]
+    match T.receive_until(stream, &mutable byte, after(2000000000)) {
+        PeerClosed => true,
+        Transferred(_) => false,
+        TransferTimedOut => false,
+        TransferFailed(_) => false,
+    }
+}
+
+function stays_quiet(stream: &mutable T.Stream) -> Bool
+    imports T = Tcp effects { host_io, read(stream), write(stream) }
+{
+    let mutable byte: [UInt8; 1] = [0; 1]
+    match T.receive_until(stream, &mutable byte, after(30000000)) {
+        TransferTimedOut => true,
+        PeerClosed => false,
+        Transferred(_) => false,
+        TransferFailed(_) => false,
+    }
+}
+
+// Keep-alive, the query split, a pipelined pair, HEAD, field lookup, and close.
+function persistent(stream: &mutable T.Stream) -> UInt8
+    imports T = Tcp effects { host_io, read(stream), write(stream) }
+{
+    if transmit(stream, &"GET /alpha?q=1 HTTP/1.1\r\nHost: local\r\n\r\n") == false { return 21 }
+    if expect_reply(stream, &"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nContent-Type: text/plain\r\n", &"/alpha")
+        == false { return 22 }
+    if transmit(stream,
+        &"POST /echo HTTP/1.1\r\nHost: local\r\nContent-Length: 5\r\n\r\nhe\0loHEAD /beta HTTP/1.1\r\nHost: local\r\n\r\n")
+        == false { return 23 }
+    if expect_reply(stream, &"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: text/plain\r\n", &"he\0lo")
+        == false { return 24 }
+    // The reply to HEAD has the head of the GET reply and no body.
+    if expect_reply(stream, &"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: text/plain\r\n", &"") == false {
+        return 24
+    }
+    if transmit(stream, &"GET /h HTTP/1.1\r\nHost: local\r\nX-Echo:  spaced value \r\nConnection: close\r\n\r\n")
+        == false { return 25 }
+    if expect_reply(stream,
+        &"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 12\r\nContent-Type: text/plain\r\n",
+        &"spaced value") == false { return 26 }
+    if sees_end(stream) == false { return 27 }
+    0
+}
+
+// A request that arrives in two pieces does not block the other connection.
+function interleaved(first: &mutable T.Stream, second: &mutable T.Stream) -> UInt8
+    imports T = Tcp effects { host_io, read(first), write(first), read(second), write(second) }
+{
+    if transmit(first, &"POST /echo HTTP/1.1\r\nHost: local\r\nContent-Length: 4\r\n\r\nab") == false { return 31 }
+    if transmit(second, &"GET /second HTTP/1.1\r\nHost: local\r\n\r\n") == false { return 32 }
+    if expect_reply(second, &"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nContent-Type: text/plain\r\n", &"/second")
+        == false { return 33 }
+    if stays_quiet(first) == false or transmit(first, &"cd") == false { return 34 }
+    if expect_reply(first, &"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nContent-Type: text/plain\r\n", &"abcd")
+        == false { return 35 }
+    0
+}
+
+// Send one request on a fresh connection and compare the bodiless reply.
+function refused(port: UInt16, request: &Slice<UInt8>, reply: &Slice<UInt8>) -> Bool
+    imports T = Tcp effects { host_io, read(request), read(reply) }
+{
+    let mutable stream = connect(port)
+    let answered = T.stream_open(&stream) and transmit(&mutable stream, request)
+        and expect_reply(&mutable stream, reply, &"")
+    let closed = T.close_stream(stream)
+    answered and closed
+}
+
+// A connection that never sends a byte is closed without a reply.
+function idle_closes(port: UInt16) -> Bool imports T = Tcp effects { host_io } {
+    let mutable stream = connect(port)
+    let ended = T.stream_open(&stream) and sees_end(&mutable stream)
+    let closed = T.close_stream(stream)
+    ended and closed
+}
+
+function pair(port: UInt16) -> UInt8 imports T = Tcp effects { host_io } {
+    let mutable first = connect(port)
+    let mutable second = connect(port)
+    let status: UInt8 = if T.stream_open(&first) and T.stream_open(&second) {
+        interleaved(&mutable first, &mutable second)
+    } else { 30 }
+    let first_closed = T.close_stream(first)
+    let second_closed = T.close_stream(second)
+    if status == 0 and (first_closed == false or second_closed == false) { 36 } else { status }
+}
+
+function client(port: UInt16) -> UInt8 imports T = Tcp effects { host_io } {
+    let mutable stream = connect(port)
+    let status: UInt8 = if T.stream_open(&stream) { persistent(&mutable stream) } else { 20 }
+    let closed = T.close_stream(stream)
+    if status != 0 { return status }
+    if closed == false { return 28 }
+    let paired = pair(port)
+    if paired != 0 { return paired }
+    if refused(port, &"BROKEN\r\n\r\n", &"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n") == false { return 40 }
+    if refused(port, &"POST /echo HTTP/1.1\r\nHost: local\r\nContent-Length: 65537\r\n\r\n",
+        &"HTTP/1.1 413 Content Too Large\r\nConnection: close\r\nContent-Length: 0\r\n") == false { return 41 }
+    if refused(port, &"POST /echo HTTP/1.1\r\nHost: local\r\nTransfer-Encoding: chunked\r\n\r\n",
+        &"HTTP/1.1 501 Not Implemented\r\nConnection: close\r\nContent-Length: 0\r\n") == false { return 42 }
+    if refused(port, &"PUT /echo HTTP/1.1\r\nHost: local\r\nContent-Length: 0\r\n\r\n",
+        &"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nAllow: GET, HEAD, POST\r\n") == false {
+        return 43
+    }
+    // The server was opened with a 300 ms request timeout.
+    if refused(port, &"GET /slow HTTP/1.1\r\n", &"HTTP/1.1 408 Request Timeout\r\nConnection: close\r\nContent-Length: 0\r\n") == false {
+        return 44
+    }
+    if idle_closes(port) == false { return 45 }
+    0
+}

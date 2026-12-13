@@ -1,0 +1,10 @@
+# Pinned Truss toolchain, its source, and the project-local Rust used to build it.
+.toolchain/
+
+# Truss build outputs, proof caches, and test baselines.
+build/
+
+.DS_Store
+
+# Dependency stores restored by scripts/lock.sh.
+packages/

@@ -1,0 +1,3 @@
+# Local packages resolved from this checkout instead of a package store.
+package plainhttp/server 1.0.0 lib/plainhttp/server
+package plainhttp/server/reactor 1.0.0 lib/plainhttp/server/reactor

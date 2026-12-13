@@ -1,0 +1,3 @@
+truss-bootstrap-lock-v2
+target aarch64-apple-darwin
+package plainhttp/server 792083be6bae10c2d53bf0a34aeffba1243f5e8229f4fd99f9e32e4ab18c6976

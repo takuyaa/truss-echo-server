@@ -1,0 +1,96 @@
+// Structured logs: one JSON object per line on standard output.
+
+// Returns false when the record could not be formatted, for example because
+// a string field is not valid text.
+function emit(level: L.LogLevel, message: &Slice<UInt8>, data: &Slice<UInt8>, fields: &Slice<UInt64>) -> Bool
+    imports L = StructuredLog, K = LogSink, C = Clock
+    effects { host_io, read(message), read(data), read(fields) }
+{
+    let timestamp: L.LogTimestamp = match C.unix_seconds() {
+        Reading(seconds) => LogUnixSeconds(seconds),
+        ClockUnavailable => LogUntimed,
+    }
+    let mutable line: [UInt8; 1024] = [0; 1024]
+    match L.format_record(LogJson, level, timestamp, message, data, fields, &mutable line) {
+        LogWritten(count) => {
+            K.write(LogStdout, &line[0..count]);
+            true
+        },
+        LogNoSpace(_) => false,
+        LogLimit => false,
+        LogInvalid => false,
+    }
+}
+
+function log_note(level: L.LogLevel, message: &Slice<UInt8>) -> () imports L = StructuredLog
+    effects { host_io, read(message) }
+{
+    let fields: [UInt64; 6] = [0; 6]
+    emit(level, message, &"", &fields[0..0]);
+}
+
+function log_number(level: L.LogLevel, message: &Slice<UInt8>, key: &Slice<UInt8>, value: UInt64) -> ()
+    imports L = StructuredLog
+    effects { host_io, read(message), read(key) }
+{
+    let mutable fields: [UInt64; 6] = [0; 6]
+    L.store_field(&mutable fields, L.unsigned_field(L.LogSpan { start: 0, end: key.len }, value));
+    emit(level, message, key, &fields);
+}
+
+// Field keys of the access log, concatenated: status 0..6, request_bytes
+// 6..19, response_bytes 19..33, method 33..39, path 39..43.
+const ACCESS_KEY_BYTES: UnsignedWord = 43
+
+function access_numbers(fields: &mutable Slice<UInt64>, status: UInt16, request_bytes: UnsignedWord,
+    response_bytes: UnsignedWord) -> ()
+    imports L = StructuredLog
+    effects { write(fields) }
+    requires fields.len == 18
+{
+    L.store_field(&mutable fields[0..6], L.unsigned_field(L.LogSpan { start: 0, end: 6 }, UInt64(status)));
+    L.store_field(&mutable fields[6..12], L.unsigned_field(L.LogSpan { start: 6, end: 19 }, request_bytes));
+    L.store_field(&mutable fields[12..18], L.unsigned_field(L.LogSpan { start: 19, end: 33 }, response_bytes));
+}
+
+function access_texts(fields: &mutable Slice<UInt64>, method: L.LogSpan, path: L.LogSpan) -> ()
+    imports L = StructuredLog
+    effects { write(fields) }
+    requires fields.len == 12
+{
+    L.store_field(&mutable fields[0..6], L.string_field(L.LogSpan { start: 33, end: 39 }, method));
+    L.store_field(&mutable fields[6..12], L.string_field(L.LogSpan { start: 39, end: 43 }, path));
+}
+
+// Append text to the log data and return its span. A span that ends at zero
+// means that the text did not fit.
+function append(data: &mutable Slice<UInt8>, at: UnsignedWord, text: &Slice<UInt8>, limit: UnsignedWord)
+    -> L.LogSpan
+    imports L = StructuredLog, B = Bytes
+    effects { write(data), read(text) }
+{
+    let count: UnsignedWord = if text.len > limit { limit } else { text.len }
+    let copied = B.copy(data, at, text, 0, count)
+    if copied.ok { L.LogSpan { start: at, end: copied.next } } else { L.LogSpan { start: 0, end: 0 } }
+}
+
+// The access log. The query is never logged because it may carry secrets.
+function log_request(method: &Slice<UInt8>, path: &Slice<UInt8>, status: UInt16, request_bytes: UnsignedWord,
+    response_bytes: UnsignedWord, staged: Bool) -> ()
+    imports L = StructuredLog
+    effects { host_io, read(method), read(path) }
+{
+    let level: L.LogLevel = if staged == false or status >= 500 { LogError } else { LogInfo }
+    let mutable fields: [UInt64; 30] = [0; 30]
+    access_numbers(&mutable fields[0..18], status, request_bytes, response_bytes);
+    let mutable data: [UInt8; 320] = [0; 320]
+    let keys = append(&mutable data, 0, &"statusrequest_bytesresponse_bytesmethodpath", ACCESS_KEY_BYTES)
+    let named = append(&mutable data, ACCESS_KEY_BYTES, method, 16)
+    let located = append(&mutable data, named.end, path, 256)
+    if keys.end == ACCESS_KEY_BYTES and named.end >= ACCESS_KEY_BYTES and located.end >= named.end {
+        access_texts(&mutable fields[18..30], named, located);
+        if emit(level, &"request", &data, &fields) { return () }
+    }
+    // The method or path is not loggable text. Keep the numeric fields.
+    emit(level, &"request", &"statusrequest_bytesresponse_bytes", &fields[0..18]);
+}

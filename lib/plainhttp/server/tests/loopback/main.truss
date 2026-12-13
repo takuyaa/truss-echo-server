@@ -1,0 +1,171 @@
+// PlainHttp against real sockets: the server runs in this process and a
+// forked worker plays the client. The exit status names the failed step.
+
+function now() -> UnsignedWord imports C = Clock effects { host_io } {
+    match C.monotonic_nanoseconds() {
+        Reading(value) => value,
+        ClockUnavailable => 0,
+    }
+}
+
+// A short request limit keeps the timeout cases quick.
+function timeouts() -> S.PlainTimeouts imports S = PlainHttp {
+    S.PlainTimeouts { request_milliseconds: 300, write_milliseconds: 2000 }
+}
+
+// The storage and exchange checks need no connection.
+function refuses_bad_arguments(server: &mutable S.Server) -> Bool imports S = PlainHttp
+    effects { host_io, read(server), write(server) }
+{
+    let mutable small: [UInt8; 64] = [0; 64]
+    let mutable request: [UInt8; 73728] = [0; 73728]
+    let storage = match S.next(server, &mutable small, &mutable request, timeouts(), 0) {
+        PlainStorageInvalid => true,
+        PlainRequestReady(_) => false,
+        PlainWaiting => false,
+        PlainDrained => false,
+        PlainFailed(_) => false,
+    }
+    let mutable work: [UInt8; 282784] = [0; 282784]
+    let stale = S.PlainExchange { peer: 0, generation: 7, serial: 1 }
+    let unknown = match S.respond(&mutable work, stale, 200, &"text/plain", &"", &"x") {
+        PlainUnknownExchange => true,
+        PlainAccepted => false,
+        PlainInvalidReply => false,
+        PlainReplyTooLarge => false,
+    }
+    storage and unknown
+}
+
+function finds_fields() -> Bool imports S = PlainHttp effects {} {
+    let head = "GET / HTTP/1.1\r\nHost: local\r\nContent-Type:  text/plain \r\nX-Empty:\r\n\r\n"
+    let kind = S.field(&head, &"content-type")
+    let host = S.field(&head, &"HOST")
+    let empty = S.field(&head, &"x-empty")
+    let missing = S.field(&head, &"accept")
+    let unnamed = S.field(&head, &"")
+    kind.found and kind.end - kind.start == 10 and head[kind.start] == 't' and head[kind.end - 1] == 'n'
+        and host.found and host.end - host.start == 5
+        and empty.found and empty.start == empty.end
+        and missing.found == false and unnamed.found == false
+}
+
+function dates_as(seconds: UnsignedWord, expected: &Slice<UInt8>) -> Bool imports S = PlainHttp, B = Bytes
+    effects { read(expected) }
+{
+    let mutable output: [UInt8; 30] = [90; 30]
+    S.date(seconds, &mutable output) == 29 and expected.len == 29 and B.starts_with(&output, 0, expected)
+        and output[29] == 90
+}
+
+// Epoch, the RFC 9110 example, leap days in 2000 and 2024, a year end, the
+// non-leap year 2100, and the last second of year 9999.
+function formats_dates() -> Bool imports S = PlainHttp effects {} {
+    let mutable short: [UInt8; 28] = [0; 28]
+    let mutable wide: [UInt8; 29] = [0; 29]
+    dates_as(0, &"Thu, 01 Jan 1970 00:00:00 GMT")
+        and dates_as(784111777, &"Sun, 06 Nov 1994 08:49:37 GMT")
+        and dates_as(951782400, &"Tue, 29 Feb 2000 00:00:00 GMT")
+        and dates_as(951868799, &"Tue, 29 Feb 2000 23:59:59 GMT")
+        and dates_as(951868800, &"Wed, 01 Mar 2000 00:00:00 GMT")
+        and dates_as(1709164800, &"Thu, 29 Feb 2024 00:00:00 GMT")
+        and dates_as(1735689599, &"Tue, 31 Dec 2024 23:59:59 GMT")
+        and dates_as(1735689600, &"Wed, 01 Jan 2025 00:00:00 GMT")
+        and dates_as(4107542400, &"Mon, 01 Mar 2100 00:00:00 GMT")
+        and dates_as(253402300799, &"Fri, 31 Dec 9999 23:59:59 GMT")
+        and S.date(253402300800, &mutable wide) == 0
+        and S.date(0, &mutable short) == 0
+}
+
+// GET and HEAD answer with the X-Echo field when present and the path
+// otherwise. POST answers with the request body.
+function answer(work: &mutable Slice<UInt8>, request: &Slice<UInt8>, ready: &S.PlainRequest) -> Bool
+    imports S = PlainHttp
+    effects { read(work), write(work), read(request), read(ready) }
+    requires ready.path_start <= ready.path_end and ready.path_end <= ready.head_end
+        and ready.head_end <= ready.body_end and ready.body_end <= request.len
+{
+    let wanted = S.field(&request[0..ready.head_end], &"x-echo")
+    let reply = match ready.method {
+        PlainPost => S.respond(work, ready.exchange, 200, &"text/plain", &"",
+            &request[ready.head_end..ready.body_end]),
+        PlainOtherMethod => S.respond(work, ready.exchange, 405, &"", &"Allow: GET, HEAD, POST\r\n", &""),
+        PlainGet => if wanted.found and wanted.end <= ready.head_end {
+            S.respond(work, ready.exchange, 200, &"text/plain", &"", &request[wanted.start..wanted.end])
+        } else {
+            S.respond(work, ready.exchange, 200, &"text/plain", &"",
+                &request[ready.path_start..ready.path_end])
+        },
+        PlainHead => S.respond(work, ready.exchange, 200, &"text/plain", &"",
+            &request[ready.path_start..ready.path_end]),
+    }
+    match reply {
+        PlainAccepted => true,
+        PlainUnknownExchange => false,
+        PlainInvalidReply => false,
+        PlainReplyTooLarge => false,
+    }
+}
+
+// Serve until the client worker exits, then drain. The result is the
+// client's exit status unless the server itself failed.
+function serve(server: &mutable S.Server, pool: &mutable W.Pool) -> UInt8
+    imports S = PlainHttp, W = ProcessWorkers
+    effects { host_io, read(server), write(server), read(pool), write(pool) }
+{
+    let mutable work: [UInt8; 282784] = [0; 282784]
+    let mutable request: [UInt8; 73728] = [0; 73728]
+    let started = now()
+    let mutable exited = false
+    let mutable status: UInt8 = 0
+    while true {
+        let current = now()
+        if current < started or current - started > 20000000000 { return 10 }
+        match S.next(server, &mutable work, &mutable request, timeouts(), 20) {
+            PlainRequestReady(ready) => { if answer(&mutable work, &request, &ready) == false { return 11 } },
+            PlainWaiting => {},
+            PlainDrained => { return status },
+            PlainStorageInvalid => { return 12 },
+            PlainFailed(_) => { return 13 },
+        };
+        if exited == false {
+            match W.poll(pool) {
+                Running => {},
+                Exited(code) => {
+                    exited = true
+                    status = code
+                    S.drain(&mutable work)
+                    if S.draining(&work) == false { return 14 }
+                },
+                WaitFailed(_) => { return 15 },
+            };
+        }
+    }
+    16
+}
+
+function main() -> UInt8 imports S = PlainHttp, W = ProcessWorkers effects { host_io } {
+    if finds_fields() == false { return 1 }
+    if formats_dates() == false { return 4 }
+    let mutable server = S.listen(S.PlainAddress { first: 127, second: 0, third: 0, fourth: 1 }, 0)
+    let port = S.local_port(&server)
+    if S.listen_error(&server) != 0 or port == 0 { S.close(server); return 2 }
+    if refuses_bad_arguments(&mutable server) == false { S.close(server); return 3 }
+    let mutable pool = W.begin()
+    match W.start_worker(&mutable pool) {
+        Child => {
+            let inherited_closed = S.close(server)
+            let status: UInt8 = if inherited_closed { client(port) } else { 5 }
+            let pool_closed = W.close(pool)
+            if status == 0 and pool_closed == false { 6 } else { status }
+        },
+        Started => {
+            let served = serve(&mutable server, &mutable pool)
+            let closed = S.close(server)
+            let stopped = W.close(pool)
+            if served == 0 and (closed == false or stopped == false) { 7 } else { served }
+        },
+        WorkerLimit => { S.close(server); W.close(pool); 8 },
+        SpawnFailed(_) => { S.close(server); W.close(pool); 9 },
+    }
+}

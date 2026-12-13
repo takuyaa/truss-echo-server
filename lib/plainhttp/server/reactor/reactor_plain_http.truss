@@ -1,0 +1,762 @@
+// PlainHttp over the standard two-stream TCP reactor and the HTTP/1 dispatch
+// parser.
+//
+// The server owns only the sockets. Everything it remembers is in the
+// caller's workspace: each of the two peers has an input window followed by
+// an output window, and two 64-byte state rows, the wall-clock word, the two
+// time limits of the latest turn, and the flag bytes follow.
+implementation ReactorPlainHttp of PlainHttp {
+    const INPUT_BYTES: UnsignedWord = 73728
+    const REPLY_HEAD_BYTES: UnsignedWord = 2048
+    // "Date: ", the date, and CRLF. The head writer leaves room for it.
+    const DATE_FIELD_BYTES: UnsignedWord = 37
+    const HEAD_ROOM_BYTES: UnsignedWord = 1984
+    const OUTPUT_BYTES: UnsignedWord = 67584
+    const PEER_BYTES: UnsignedWord = 141312
+    const STATE_AT: UnsignedWord = 282624
+    const ROW_BYTES: UnsignedWord = 64
+    // Unix seconds read at the start of the latest turn, or zero.
+    const WALL_AT: UnsignedWord = 282752
+    // The request and write limits of the latest turn, in nanoseconds.
+    const REQUEST_LIMIT_AT: UnsignedWord = 282760
+    const WRITE_LIMIT_AT: UnsignedWord = 282768
+    const DRAINING_AT: UnsignedWord = 282776
+    // The peer that the next turn serves first.
+    const TURN_AT: UnsignedWord = 282777
+    const TYPE_BYTES: UnsignedWord = 255
+    const WORD_MAX: UnsignedWord = 18446744073709551615
+    const NANOSECONDS_PER_MILLISECOND: UnsignedWord = 1000000
+    const LINGER_NANOSECONDS: UnsignedWord = 1000000000
+
+    const PHASE_FREE: UInt8 = 0
+    // Receiving a request, or idle between requests.
+    const PHASE_READING: UInt8 = 1
+    // The application holds the request and owes a reply.
+    const PHASE_DELIVERED: UInt8 = 2
+    const PHASE_WRITING: UInt8 = 3
+    // A refusal was sent. Unread request bytes are discarded so that closing
+    // the socket does not reset the connection before the client reads it.
+    const PHASE_LINGERING: UInt8 = 4
+
+    private record Peer {
+        generation: UnsignedWord, used: UnsignedWord, consumed: UnsignedWord,
+        pending: UnsignedWord, sent: UnsignedWord, deadline: UnsignedWord, serial: UnsignedWord,
+        phase: UInt8, minor: UInt8, keep_alive: Bool, head_only: Bool, parsed: Bool, linger: Bool,
+    }
+
+    // The outcome of one socket wait. A failure carries the host error.
+    private record Poll { ready: Bool, failed: Bool, error: UInt32 }
+
+    representation Server { reactor: TcpReactor.Reactor }
+
+    private function idle_peer() -> Peer
+        ensures result.used == 0 and result.consumed == 0 and result.pending == 0 and result.sent == 0
+    {
+        Peer { generation: 0, used: 0, consumed: 0, pending: 0, sent: 0, deadline: 0, serial: 0,
+            phase: PHASE_FREE, minor: 1, keep_alive: false, head_only: false, parsed: false, linger: false }
+    }
+
+    // Peer zero uses the first window and row. Any other index selects the second.
+    private function row(index: UInt8) -> UnsignedWord
+        ensures result == STATE_AT or result == STATE_AT + ROW_BYTES
+    {
+        if index == 0 { STATE_AT } else { STATE_AT + ROW_BYTES }
+    }
+
+    private function window(index: UInt8) -> UnsignedWord
+        ensures result == 0 or result == PEER_BYTES
+    {
+        if index == 0 { 0 } else { PEER_BYTES }
+    }
+
+    // The reactor numbers its two streams from one.
+    private function token(index: UInt8, generation: UnsignedWord) -> R.ReactorToken imports R = TcpReactor {
+        R.ReactorToken { slot: if index == 0 { 1 } else { 2 }, generation: generation }
+    }
+
+    private function word(work: &Slice<UInt8>, at: UnsignedWord) -> UnsignedWord
+        imports O = ByteOrder effects { read(work) }
+    {
+        if at > work.len or work.len - at < 8 { return 0 }
+        O.read_little_64(&work[at..at + 8])
+    }
+
+    private function set_word(work: &mutable Slice<UInt8>, at: UnsignedWord, value: UnsignedWord) -> Bool
+        imports O = ByteOrder effects { write(work) }
+    {
+        if at > work.len or work.len - at < 8 { return false }
+        O.write_little_64(&mutable work[at..at + 8], value);
+        true
+    }
+
+    private function byte(work: &Slice<UInt8>, at: UnsignedWord) -> UInt8 effects { read(work) } {
+        if at < work.len { work[at] } else { 0 }
+    }
+
+    private function set_byte(work: &mutable Slice<UInt8>, at: UnsignedWord, value: UInt8) -> Bool
+        effects { write(work) }
+    {
+        if at >= work.len { return false }
+        work[at] = value
+        true
+    }
+
+    private function bit(value: Bool) -> UInt8 { if value { 1 } else { 0 } }
+
+    // The workspace belongs to the caller, so a row that could not have been
+    // written by store_peer is read as a free peer.
+    private function load_peer(work: &Slice<UInt8>, index: UInt8) -> Peer effects { read(work) }
+        ensures result.used <= INPUT_BYTES and result.consumed <= result.used
+            and result.pending <= OUTPUT_BYTES and result.sent <= result.pending
+    {
+        let at = row(index)
+        let peer = Peer {
+            generation: word(work, at), used: word(work, at + 8), consumed: word(work, at + 16),
+            pending: word(work, at + 24), sent: word(work, at + 32), deadline: word(work, at + 40),
+            serial: word(work, at + 48), phase: byte(work, at + 56), minor: byte(work, at + 57),
+            keep_alive: byte(work, at + 58) != 0, head_only: byte(work, at + 59) != 0,
+            parsed: byte(work, at + 60) != 0, linger: byte(work, at + 61) != 0,
+        }
+        if peer.phase > PHASE_LINGERING or peer.minor > 1 or peer.used > INPUT_BYTES
+            or peer.consumed > peer.used or peer.pending > OUTPUT_BYTES or peer.sent > peer.pending
+        {
+            return idle_peer()
+        }
+        peer
+    }
+
+    private function store_peer(work: &mutable Slice<UInt8>, index: UInt8, peer: &Peer) -> Bool
+        effects { write(work), read(peer) }
+    {
+        let at = row(index)
+        set_word(work, at, peer.generation) and set_word(work, at + 8, peer.used)
+            and set_word(work, at + 16, peer.consumed) and set_word(work, at + 24, peer.pending)
+            and set_word(work, at + 32, peer.sent) and set_word(work, at + 40, peer.deadline)
+            and set_word(work, at + 48, peer.serial) and set_byte(work, at + 56, peer.phase)
+            and set_byte(work, at + 57, peer.minor) and set_byte(work, at + 58, bit(peer.keep_alive))
+            and set_byte(work, at + 59, bit(peer.head_only)) and set_byte(work, at + 60, bit(peer.parsed))
+            and set_byte(work, at + 61, bit(peer.linger))
+    }
+
+    private function draining_now(work: &Slice<UInt8>) -> Bool effects { read(work) } {
+        byte(work, DRAINING_AT) != 0
+    }
+
+    private function monotonic() -> UnsignedWord imports C = Clock effects { host_io } {
+        match C.monotonic_nanoseconds() {
+            Reading(value) => value,
+            ClockUnavailable => 0,
+        }
+    }
+
+    private function after(now: UnsignedWord, delay: UnsignedWord) -> UnsignedWord {
+        if delay <= WORD_MAX - now { now + delay } else { WORD_MAX }
+    }
+
+    private function wall() -> UnsignedWord imports C = Clock effects { host_io } {
+        match C.unix_seconds() {
+            Reading(value) => value,
+            ClockUnavailable => 0,
+        }
+    }
+
+    private function leap(year: UnsignedWord) -> Bool {
+        (year modulo 4 == 0 and year modulo 100 != 0) or year modulo 400 == 0
+    }
+
+    private function year_days(year: UnsignedWord) -> UnsignedWord
+        ensures result == 365 or result == 366
+    {
+        if leap(year) { 366 } else { 365 }
+    }
+
+    // Months count from zero.
+    private function month_days(year: UnsignedWord, month: UnsignedWord) -> UnsignedWord
+        ensures result >= 28 and result <= 31
+    {
+        if month == 1 {
+            if leap(year) { 29 } else { 28 }
+        } else if month == 3 or month == 5 or month == 8 or month == 10 {
+            30
+        } else {
+            31
+        }
+    }
+
+    private function two_digits(output: &mutable Slice<UInt8>, at: UnsignedWord, value: UnsignedWord) -> Bool
+        effects { write(output) }
+    {
+        if at > output.len or output.len - at < 2 or value > 99 { return false }
+        let tens = value / 10
+        let ones = value modulo 10
+        if tens > 9 or ones > 9 { return false }
+        output[at] = '0' + UInt8(tens)
+        output[at + 1] = '0' + UInt8(ones)
+        true
+    }
+
+    // The civil date is found by walking whole years and then whole months
+    // from 1970, so every subtraction is guarded by the comparison before it.
+    private function stamp(seconds: UnsignedWord, output: &mutable Slice<UInt8>) -> UnsignedWord
+        imports B = Bytes effects { write(output) }
+        ensures result == 0 or result == PLAIN_HTTP_DATE_BYTES
+    {
+        if output.len < PLAIN_HTTP_DATE_BYTES { return 0 }
+        let mutable days = seconds / 86400
+        let clock = seconds modulo 86400
+        // 1970-01-01 was a Thursday. Sunday is day zero.
+        let weekday = (days modulo 7 + 4) modulo 7
+        let mutable year: UnsignedWord = 1970
+        let mutable length = year_days(year)
+        while days >= length and year < 9999 invariant year <= 9999 {
+            days = days - length
+            year = year + 1
+            length = year_days(year)
+        }
+        if days >= length { return 0 }
+        let mutable month: UnsignedWord = 0
+        let mutable span = month_days(year, month)
+        while days >= span and month < 11 invariant month <= 11 {
+            days = days - span
+            month = month + 1
+            span = month_days(year, month)
+        }
+        if days >= span or weekday > 6 { return 0 }
+        let written = B.copy(output, 0, &"Sun, 00 Jan 0000 00:00:00 GMT", 0, PLAIN_HTTP_DATE_BYTES).ok
+            and B.copy(output, 0, &"SunMonTueWedThuFriSat", weekday * 3, 3).ok
+            and two_digits(output, 5, days + 1)
+            and B.copy(output, 8, &"JanFebMarAprMayJunJulAugSepOctNovDec", month * 3, 3).ok
+            and two_digits(output, 12, year / 100) and two_digits(output, 14, year modulo 100)
+            and two_digits(output, 17, clock / 3600) and two_digits(output, 20, (clock modulo 3600) / 60)
+            and two_digits(output, 23, clock modulo 60)
+        if written { PLAIN_HTTP_DATE_BYTES } else { 0 }
+    }
+
+    // Put a Date field in front of the blank line that ends the response head
+    // in the output window. The result is the new head length. An unknown
+    // time leaves the head as it is, and zero reports a damaged head.
+    private function dated(work: &mutable Slice<UInt8>, start: UnsignedWord, head_end: UnsignedWord,
+        seconds: UnsignedWord) -> UnsignedWord
+        imports B = Bytes effects { read(work), write(work) }
+        ensures result == 0 or result == head_end or result == head_end + DATE_FIELD_BYTES
+    {
+        if seconds == 0 { return head_end }
+        if head_end < 4 or head_end > OUTPUT_BYTES - DATE_FIELD_BYTES or start > work.len
+            or work.len - start < OUTPUT_BYTES
+        {
+            return 0
+        }
+        // The date is written past the blank line first. A failure there
+        // leaves the head intact.
+        let at = start + head_end - 2
+        if stamp(seconds, &mutable work[at + 6..at + 6 + PLAIN_HTTP_DATE_BYTES]) != PLAIN_HTTP_DATE_BYTES {
+            return head_end
+        }
+        if B.copy(work, at, &"Date: ", 0, 6).ok == false
+            or B.copy(work, at + 6 + PLAIN_HTTP_DATE_BYTES, &"\r\n\r\n", 0, 4).ok == false
+        {
+            return 0
+        }
+        head_end + DATE_FIELD_BYTES
+    }
+
+    // Close the connection and free its slot. The result is always false so
+    // that callers can report "no longer open" in one expression.
+    private function retire(server: &mutable Server, work: &mutable Slice<UInt8>, index: UInt8, peer: &Peer) -> Bool
+        imports R = TcpReactor effects { host_io, read(server), write(server), write(work), read(peer) }
+    {
+        R.retire(&mutable server.reactor, token(index, peer.generation));
+        let free = idle_peer()
+        store_peer(work, index, &free);
+        false
+    }
+
+    private function arm(server: &mutable Server, index: UInt8, peer: &Peer, readable: Bool, writable: Bool) -> Bool
+        imports R = TcpReactor effects { read(server), write(server), read(peer) }
+    {
+        R.interest(&mutable server.reactor, token(index, peer.generation), readable, writable)
+    }
+
+    // Move the bytes that follow a finished request to the start of the input window.
+    private function discard(work: &mutable Slice<UInt8>, start: UnsignedWord, consumed: UnsignedWord,
+        used: UnsignedWord) -> Bool effects { read(work), write(work) }
+    {
+        if consumed > used or used > INPUT_BYTES or start > work.len or work.len - start < INPUT_BYTES {
+            return false
+        }
+        let left = used - consumed
+        let mutable at: UnsignedWord = 0
+        while at < left invariant at <= left {
+            work[start + at] = work[start + consumed + at]
+            at = at + 1
+        }
+        true
+    }
+
+    // A response is fully sent: linger, close, or return to reading.
+    private function settle(server: &mutable Server, work: &mutable Slice<UInt8>, index: UInt8, sent: &Peer,
+        now: UnsignedWord) -> Bool
+        effects { host_io, read(server), write(server), read(work), write(work), read(sent) }
+    {
+        let mutable peer = idle_peer()
+        peer.generation = sent.generation
+        peer.serial = sent.serial
+        if sent.linger {
+            peer.phase = PHASE_LINGERING
+            peer.deadline = after(now, LINGER_NANOSECONDS)
+        } else {
+            if sent.keep_alive == false or draining_now(&work) or sent.consumed > sent.used {
+                return retire(server, work, index, sent)
+            }
+            if discard(work, window(index), sent.consumed, sent.used) == false {
+                return retire(server, work, index, sent)
+            }
+            peer.phase = PHASE_READING
+            peer.used = sent.used - sent.consumed
+            peer.deadline = after(now, word(&work, REQUEST_LIMIT_AT))
+        }
+        if store_peer(work, index, &peer) == false or arm(server, index, &peer, true, false) == false {
+            return retire(server, work, index, sent)
+        }
+        true
+    }
+
+    // Send staged response bytes without blocking. False means the connection closed.
+    private function flush(server: &mutable Server, work: &mutable Slice<UInt8>, index: UInt8, now: UnsignedWord)
+        -> Bool imports R = TcpReactor
+        effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        let mutable peer = load_peer(&work, index)
+        if peer.phase != PHASE_WRITING { return true }
+        if peer.deadline == 0 { peer.deadline = after(now, word(&work, WRITE_LIMIT_AT)) }
+        let start = window(index) + INPUT_BYTES
+        if start > work.len or work.len - start < OUTPUT_BYTES { return retire(server, work, index, &peer) }
+        match R.send(&server.reactor, token(index, peer.generation), &work[start + peer.sent..start + peer.pending]) {
+            Progress(count) => {
+                if count > peer.pending - peer.sent { return retire(server, work, index, &peer) }
+                peer.sent = peer.sent + count
+            },
+            WouldBlock => {},
+            Interrupted => {},
+            Idle => { return retire(server, work, index, &peer) },
+            End => { return retire(server, work, index, &peer) },
+            StaleToken => { return retire(server, work, index, &peer) },
+            TransferFailed(_) => { return retire(server, work, index, &peer) },
+        };
+        if peer.sent == peer.pending { return settle(server, work, index, &peer, now) }
+        if now >= peer.deadline or store_peer(work, index, &peer) == false
+            or arm(server, index, &peer, false, true) == false
+        {
+            return retire(server, work, index, &peer)
+        }
+        true
+    }
+
+    // Refuse the request in the input window and close after the reply.
+    private function reject(server: &mutable Server, work: &mutable Slice<UInt8>, index: UInt8, status: UInt16,
+        minor: UInt8, now: UnsignedWord) -> Bool imports D = HttpDispatch
+        effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        let mutable peer = load_peer(&work, index)
+        let start = window(index) + INPUT_BYTES
+        if start > work.len or work.len - start < OUTPUT_BYTES { return retire(server, work, index, &peer) }
+        let reply = D.DispatchReply { minor: minor, status: status, keep_alive: false, head_only: false }
+        let head_end = D.write(&reply, &"", &"", &mutable work[start..start + HEAD_ROOM_BYTES])
+        let written = dated(work, start, head_end, word(&work, WALL_AT))
+        if head_end == 0 or written == 0 or written > OUTPUT_BYTES { return retire(server, work, index, &peer) }
+        peer.phase = PHASE_WRITING
+        peer.pending = written
+        peer.sent = 0
+        peer.keep_alive = false
+        peer.linger = true
+        peer.deadline = after(now, word(&work, WRITE_LIMIT_AT))
+        if store_peer(work, index, &peer) == false { return retire(server, work, index, &peer) }
+        flush(server, work, index, now)
+    }
+
+    private function method(code: UInt8) -> PlainMethod {
+        if code == 1 { PlainGet } else if code == 2 { PlainPost } else if code == 3 { PlainHead } else { PlainOtherMethod }
+    }
+
+    // Hand a complete request to the application and stop reading until it replies.
+    private function deliver(server: &mutable Server, work: &mutable Slice<UInt8>, request: &mutable Slice<UInt8>,
+        index: UInt8, found: &D.DispatchRequest, now: UnsignedWord) -> Option<PlainRequest>
+        imports D = HttpDispatch, B = Bytes
+        effects { host_io, read(server), write(server), read(work), write(work), read(request), write(request),
+            read(found) }
+    {
+        let mutable peer = load_peer(&work, index)
+        if found.asterisk or found.body_end > peer.used or found.body_end > request.len
+            or found.head_end > found.body_end or found.path_end > found.head_end
+        {
+            reject(server, work, index, 400, found.minor, now);
+            return None
+        }
+        if B.copy(request, 0, &work, window(index), found.body_end).ok == false {
+            retire(server, work, index, &peer);
+            return None
+        }
+        let mutable target_end = found.path_end
+        while target_end < found.head_end and request[target_end] != ' ' invariant target_end <= found.head_end {
+            target_end = target_end + 1
+        }
+        if peer.serial == WORD_MAX {
+            retire(server, work, index, &peer);
+            return None
+        }
+        peer.serial = peer.serial + 1
+        peer.phase = PHASE_DELIVERED
+        peer.consumed = found.body_end
+        peer.keep_alive = found.keep_alive
+        peer.head_only = found.method == 3
+        peer.minor = found.minor
+        peer.parsed = true
+        if store_peer(work, index, &peer) == false or arm(server, index, &peer, false, false) == false {
+            retire(server, work, index, &peer);
+            return None
+        }
+        Some(PlainRequest {
+            exchange: PlainExchange { peer: index, generation: peer.generation, serial: peer.serial },
+            method: method(found.method), minor: found.minor,
+            path_start: found.path_start, path_end: found.path_end, target_end: target_end,
+            head_end: found.head_end, body_end: found.body_end,
+        })
+    }
+
+    // Move one peer forward without waiting: finish sends, parse buffered
+    // bytes, and enforce its deadline.
+    private function advance(server: &mutable Server, work: &mutable Slice<UInt8>, request: &mutable Slice<UInt8>,
+        index: UInt8, now: UnsignedWord) -> Option<PlainRequest> imports D = HttpDispatch
+        effects { host_io, read(server), write(server), read(work), write(work), read(request), write(request) }
+    {
+        if flush(server, work, index, now) == false { return None }
+        let mutable peer = load_peer(&work, index)
+        if peer.phase == PHASE_LINGERING {
+            if now >= peer.deadline { retire(server, work, index, &peer); }
+            return None
+        }
+        if peer.phase != PHASE_READING { return None }
+        let start = window(index)
+        if start > work.len or work.len - start < INPUT_BYTES {
+            retire(server, work, index, &peer);
+            return None
+        }
+        if peer.parsed == false {
+            match D.inspect(&work[start..start + peer.used], PLAIN_HTTP_HEAD_BYTES, PLAIN_HTTP_BODY_BYTES) {
+                DispatchWaitingHead => {},
+                DispatchWaitingBody(_, _) => {},
+                DispatchRejected(status, minor) => {
+                    reject(server, work, index, status, minor, now);
+                    return None
+                },
+                DispatchReady(found) => { return deliver(server, work, request, index, &found, now) },
+            };
+            peer.parsed = true
+            if store_peer(work, index, &peer) == false {
+                retire(server, work, index, &peer);
+                return None
+            }
+        }
+        if peer.used == 0 and (draining_now(&work) or now >= peer.deadline) {
+            retire(server, work, index, &peer);
+            return None
+        }
+        if now >= peer.deadline { reject(server, work, index, 408, 1, now); }
+        None
+    }
+
+    // Read what the socket offers. False means the connection closed.
+    private function absorb(server: &mutable Server, work: &mutable Slice<UInt8>, index: UInt8, events: UInt8)
+        -> Bool imports R = TcpReactor
+        effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        let mutable peer = load_peer(&work, index)
+        let lingering = peer.phase == PHASE_LINGERING
+        let start = window(index)
+        let offset = if lingering { 0 } else { peer.used }
+        if offset >= INPUT_BYTES or start > work.len or work.len - start < INPUT_BYTES {
+            return retire(server, work, index, &peer)
+        }
+        match R.receive(&server.reactor, token(index, peer.generation),
+            &mutable work[start + offset..start + INPUT_BYTES]) {
+            Progress(count) => {
+                if lingering { return true }
+                if count > INPUT_BYTES - peer.used { return retire(server, work, index, &peer) }
+                peer.used = peer.used + count
+                peer.parsed = false
+                if store_peer(work, index, &peer) == false { return retire(server, work, index, &peer) }
+                true
+            },
+            // A hangup or an error with nothing left to read ends the connection.
+            WouldBlock => if bitwise_and(events, 12) == 0 { true } else { retire(server, work, index, &peer) },
+            Interrupted => true,
+            Idle => retire(server, work, index, &peer),
+            End => retire(server, work, index, &peer),
+            StaleToken => retire(server, work, index, &peer),
+            TransferFailed(_) => retire(server, work, index, &peer),
+        }
+    }
+
+    // Apply one row of socket readiness. Event bits: read 1, write 2, hangup 4, error 8.
+    private function transfer(server: &mutable Server, work: &mutable Slice<UInt8>, index: UInt8, events: UInt8,
+        generation: UnsignedWord, now: UnsignedWord) -> Bool
+        effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        if events == 0 { return true }
+        let peer = load_peer(&work, index)
+        if peer.phase == PHASE_FREE or peer.generation != generation { return true }
+        if peer.phase == PHASE_WRITING {
+            if bitwise_and(events, 14) == 0 { return true }
+            return flush(server, work, index, now)
+        }
+        if peer.phase == PHASE_DELIVERED or bitwise_and(events, 13) == 0 { return true }
+        absorb(server, work, index, events)
+    }
+
+    // Accept one waiting client. While draining, a new client is closed at once.
+    private function admit(server: &mutable Server, work: &mutable Slice<UInt8>, now: UnsignedWord) -> Bool
+        imports R = TcpReactor effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        match R.accept(&mutable server.reactor) {
+            Accepted(slot, generation) => {
+                let index: UInt8 = if slot == 1 { 0 } else { 1 }
+                let mutable peer = idle_peer()
+                peer.generation = generation
+                if draining_now(&work) { return retire(server, work, index, &peer) }
+                peer.phase = PHASE_READING
+                peer.deadline = after(now, word(&work, REQUEST_LIMIT_AT))
+                if store_peer(work, index, &peer) == false { return retire(server, work, index, &peer) }
+                true
+            },
+            AcceptWouldBlock => false,
+            AcceptFull => false,
+            AcceptInterrupted => false,
+            AcceptFailed(_) => false,
+        }
+    }
+
+    private function nanoseconds(milliseconds: UInt32) -> UnsignedWord {
+        UnsignedWord(milliseconds) * NANOSECONDS_PER_MILLISECOND
+    }
+
+    function listen(address: PlainAddress, port: UInt16) -> Server imports R = TcpReactor {
+        Server {
+            reactor: R.listen_ipv4(R.ReactorAddress {
+                first: address.first, second: address.second, third: address.third, fourth: address.fourth,
+            }, port),
+        }
+    }
+
+    function listen_error(server: &Server) -> UInt32 imports R = TcpReactor { R.listener_error(&server.reactor) }
+
+    function local_port(server: &Server) -> UInt16 imports R = TcpReactor { R.local_port(&server.reactor) }
+
+    private function unused(work: &Slice<UInt8>, index: UInt8) -> Bool effects { read(work) } {
+        let peer = load_peer(work, index)
+        peer.phase == PHASE_FREE
+    }
+
+    // Advance both peers, starting with the given one, until a request is ready.
+    private function scan(server: &mutable Server, work: &mutable Slice<UInt8>, request: &mutable Slice<UInt8>,
+        first: UInt8, now: UnsignedWord) -> Option<PlainRequest>
+        effects { host_io, read(server), write(server), read(work), write(work), read(request), write(request) }
+    {
+        match advance(server, work, request, first, now) {
+            Some(ready) => { return Some(ready) },
+            None => {},
+        };
+        let second: UInt8 = if first == 0 { 1 } else { 0 }
+        advance(server, work, request, second, now)
+    }
+
+    // Wait for socket readiness and apply it: accept, receive, and send.
+    private function poll(server: &mutable Server, work: &mutable Slice<UInt8>, wait_milliseconds: UInt32,
+        now: UnsignedWord) -> Poll imports R = TcpReactor
+        effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        // The reactor admits waits of at most 50 milliseconds.
+        let pause: UInt32 = if wait_milliseconds > 50 { 50 } else { wait_milliseconds }
+        let batch = R.wait(&server.reactor, pause, false)
+        match batch.state {
+            WaitReady => {},
+            WaitIdle => { return Poll { ready: false, failed: false, error: 0 } },
+            WaitCancelled => { return Poll { ready: false, failed: false, error: 0 } },
+            WaitInterrupted => { return Poll { ready: false, failed: false, error: 0 } },
+            WaitFailed => { return Poll { ready: false, failed: true, error: batch.error } },
+        };
+        if batch.listener { admit(server, work, now); }
+        transfer(server, work, 0, batch.first, batch.first_generation, now);
+        transfer(server, work, 1, batch.second, batch.second_generation, now);
+        Poll { ready: true, failed: false, error: 0 }
+    }
+
+    // Record what this turn works with: the clock and the caller's limits.
+    private function begin(work: &mutable Slice<UInt8>, timeouts: PlainTimeouts) -> Bool
+        effects { host_io, write(work) }
+    {
+        set_word(work, WALL_AT, wall()) and set_word(work, REQUEST_LIMIT_AT, nanoseconds(timeouts.request_milliseconds))
+            and set_word(work, WRITE_LIMIT_AT, nanoseconds(timeouts.write_milliseconds))
+    }
+
+    private function turn(server: &mutable Server, work: &mutable Slice<UInt8>, request: &mutable Slice<UInt8>,
+        timeouts: PlainTimeouts, wait_milliseconds: UInt32) -> PlainEvent imports R = TcpReactor
+        effects { host_io, read(server), write(server), read(work), write(work), read(request), write(request) }
+    {
+        if work.len != PLAIN_HTTP_WORK_BYTES or request.len < PLAIN_HTTP_REQUEST_BYTES { return PlainStorageInvalid }
+        let error = R.listener_error(&server.reactor)
+        if error != 0 { return PlainFailed(error) }
+        let now = monotonic()
+        if now == 0 or begin(work, timeouts) == false { return PlainFailed(0) }
+        // Alternate the peer served first so that a busy connection cannot starve the other.
+        let first: UInt8 = if byte(&work, TURN_AT) == 0 { 0 } else { 1 }
+        set_byte(work, TURN_AT, if first == 0 { 1 } else { 0 });
+        match scan(server, work, request, first, now) {
+            Some(ready) => { return PlainRequestReady(ready) },
+            None => {},
+        };
+        if draining_now(&work) and unused(&work, 0) and unused(&work, 1) { return PlainDrained }
+        let polled = poll(server, work, wait_milliseconds, now)
+        if polled.failed { return PlainFailed(polled.error) }
+        if polled.ready == false { return PlainWaiting }
+        match scan(server, work, request, first, now) {
+            Some(ready) => PlainRequestReady(ready),
+            None => PlainWaiting,
+        }
+    }
+
+    function next(server: &mutable Server, work: &mutable Slice<UInt8>, request: &mutable Slice<UInt8>,
+        timeouts: PlainTimeouts, wait_milliseconds: UInt32) -> PlainEvent
+    {
+        let event = turn(server, work, request, timeouts, wait_milliseconds)
+        match event {
+            PlainRequestReady(ready) => {
+                if ready.exchange.peer >= 2 or ready.path_start > ready.path_end or ready.path_end > ready.target_end
+                    or ready.target_end > ready.head_end or ready.head_end > ready.body_end
+                    or ready.body_end > request.len or ready.head_end > PLAIN_HTTP_HEAD_BYTES
+                    or ready.body_end - ready.head_end > PLAIN_HTTP_BODY_BYTES { PlainFailed(0) }
+                else { PlainRequestReady(ready) }
+            },
+            PlainWaiting => PlainWaiting,
+            PlainDrained => PlainDrained,
+            PlainStorageInvalid => PlainStorageInvalid,
+            PlainFailed(error) => PlainFailed(error),
+        }
+    }
+
+    private function lower(value: UInt8) -> UInt8 terminates {
+        if value >= 'A' and value <= 'Z' { value + 32 } else { value }
+    }
+
+    private function same_name(head: &Slice<UInt8>, start: UnsignedWord, end: UnsignedWord, name: &Slice<UInt8>)
+        -> Bool effects { read(head), read(name) }
+        requires start <= end and end <= head.len
+        terminates
+    {
+        if end - start != name.len { return false }
+        let mutable at: UnsignedWord = 0
+        while at < name.len
+            invariant at <= name.len
+            decreases to_natural(name.len) - to_natural(at)
+        {
+            if lower(head[start + at]) != lower(name[at]) { return false }
+            at = at + 1
+        }
+        true
+    }
+
+    function field(head: &Slice<UInt8>, name: &Slice<UInt8>) -> PlainField imports H = Http {
+        let missing = PlainField { found: false, start: 0, end: 0 }
+        if name.len == 0 { return missing }
+        let mutable at: UnsignedWord = 0
+        while at < head.len
+            invariant at <= head.len
+            decreases to_natural(head.len) - to_natural(at)
+        {
+            let header = H.next_header(head, at)
+            if header.next <= at { return missing }
+            match header.kind {
+                HeaderField => {
+                    if same_name(head, header.name_start, header.name_end, name) {
+                        return PlainField { found: true, start: header.value_start, end: header.value_end }
+                    }
+                },
+                HeaderEnd => { return missing },
+                MalformedHeader => { return missing },
+            };
+            at = header.next
+        }
+        missing
+    }
+
+    private function stage(work: &mutable Slice<UInt8>, exchange: PlainExchange, status: UInt16,
+        content_type: &Slice<UInt8>, fields: &Slice<UInt8>, body: &Slice<UInt8>) -> PlainReply
+        imports H = Http, B = Bytes
+        effects { read(work), write(work), read(content_type), read(fields), read(body) }
+    {
+        if work.len != PLAIN_HTTP_WORK_BYTES or exchange.peer > 1 { return PlainUnknownExchange }
+        let mutable peer = load_peer(&work, exchange.peer)
+        if peer.phase != PHASE_DELIVERED or peer.generation != exchange.generation
+            or peer.serial != exchange.serial
+        {
+            return PlainUnknownExchange
+        }
+        if body.len > PLAIN_HTTP_BODY_BYTES or fields.len > PLAIN_HTTP_FIELD_BYTES { return PlainReplyTooLarge }
+        let bodiless = status == 204 or status == 304
+        if status < 200 or status > 599 or content_type.len > TYPE_BYTES or (bodiless and body.len != 0) {
+            return PlainInvalidReply
+        }
+        let keep_alive = peer.keep_alive and draining_now(&work) == false
+        let framing: H.HttpResponseFraming = if bodiless { ResponseNoBody } else { ResponseFixedLength }
+        let head = H.response_head(peer.minor, status, framing, body.len, keep_alive)
+        let start = window(exchange.peer) + INPUT_BYTES
+        let bare_end = H.write_response_head_with_fields(
+            &mutable work[start..start + HEAD_ROOM_BYTES], &head, content_type, fields)
+        if bare_end == 0 { return PlainInvalidReply }
+        let head_end = dated(work, start, bare_end, word(&work, WALL_AT))
+        if head_end == 0 or head_end > REPLY_HEAD_BYTES { return PlainInvalidReply }
+        let mutable end = head_end
+        if peer.head_only == false and body.len != 0 {
+            let copied = B.copy(&mutable work[start..start + OUTPUT_BYTES], head_end, body, 0, body.len)
+            if copied.ok == false { return PlainInvalidReply }
+            end = copied.next
+        }
+        peer.phase = PHASE_WRITING
+        peer.pending = end
+        peer.sent = 0
+        peer.keep_alive = keep_alive
+        peer.linger = false
+        // The first flush starts the write deadline.
+        peer.deadline = 0
+        if store_peer(work, exchange.peer, &peer) == false { return PlainInvalidReply }
+        PlainAccepted
+    }
+
+    function respond(work: &mutable Slice<UInt8>, exchange: PlainExchange, status: UInt16,
+        content_type: &Slice<UInt8>, fields: &Slice<UInt8>, body: &Slice<UInt8>) -> PlainReply
+    {
+        let oversized = body.len > PLAIN_HTTP_BODY_BYTES or fields.len > PLAIN_HTTP_FIELD_BYTES
+        let reply = stage(work, exchange, status, content_type, fields, body)
+        match reply {
+            PlainAccepted => {
+                if exchange.peer >= 2 or status < 200 or status > 599 or oversized { PlainInvalidReply }
+                else { PlainAccepted }
+            },
+            PlainUnknownExchange => PlainUnknownExchange,
+            PlainInvalidReply => PlainInvalidReply,
+            PlainReplyTooLarge => if oversized { PlainReplyTooLarge } else { PlainInvalidReply },
+        }
+    }
+
+    function date(seconds: UnsignedWord, output: &mutable Slice<UInt8>) -> UnsignedWord {
+        let written = stamp(seconds, output)
+        if written == PLAIN_HTTP_DATE_BYTES and written <= output.len { written } else { 0 }
+    }
+
+    function drain(work: &mutable Slice<UInt8>) -> () {
+        if work.len == PLAIN_HTTP_WORK_BYTES { set_byte(work, DRAINING_AT, 1); }
+    }
+
+    function draining(work: &Slice<UInt8>) -> Bool { work.len == PLAIN_HTTP_WORK_BYTES and draining_now(work) }
+
+    function close(server: Server) -> Bool imports R = TcpReactor { R.close(server.reactor) }
+}

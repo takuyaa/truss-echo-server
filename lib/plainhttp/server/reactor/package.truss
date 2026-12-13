@@ -1,0 +1,15 @@
+package "plainhttp/server/reactor" {
+    requires PlainHttp from "plainhttp/server" version "1.0.0"
+    requires TcpReactor from "truss/network/tcp/reactor" version "1.0.0"
+    bind TcpReactor to provider "truss/network/tcp/reactor/system" version "1.0.0"
+    requires HttpDispatch from "truss/network/http/server/dispatch" version "1.0.0"
+    bind HttpDispatch to provider "truss/network/http/server/dispatch/http-one" version "1.0.0"
+    requires Http from "truss/network/http" version "1.0.0"
+    bind Http to provider "truss/network/http/http-one" version "1.0.0"
+    requires Bytes from "truss/memory/bytes" version "1.0.0"
+    bind Bytes to provider "truss/memory/bytes/inline" version "1.0.0"
+    requires ByteOrder from "truss/encoding/byte-order" version "1.0.0"
+    bind ByteOrder to provider "truss/encoding/byte-order/inline" version "1.0.0"
+    requires Clock from "truss/system/clock" version "1.0.0"
+    bind Clock to provider "truss/system/clock/system" version "1.0.0"
+}

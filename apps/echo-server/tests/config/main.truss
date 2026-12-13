@@ -1,0 +1,72 @@
+// The configuration parsers, checked without touching the environment.
+
+function number(text: &Slice<UInt8>, minimum: UInt64, maximum: UInt64, expected: UInt64) -> Bool
+    effects { read(text) }
+{
+    match parse_setting(text, minimum, maximum) {
+        SettingValue(value) => value == expected,
+        SettingInvalid => false,
+    }
+}
+
+function no_number(text: &Slice<UInt8>, minimum: UInt64, maximum: UInt64) -> Bool effects { read(text) } {
+    match parse_setting(text, minimum, maximum) {
+        SettingValue(_) => false,
+        SettingInvalid => true,
+    }
+}
+
+function address(text: &Slice<UInt8>, first: UInt8, second: UInt8, third: UInt8, fourth: UInt8) -> Bool
+    effects { read(text) }
+{
+    match parse_address(text) {
+        AddressValue(a, b, c, d) => a == first and b == second and c == third and d == fourth,
+        AddressInvalid => false,
+    }
+}
+
+function no_address(text: &Slice<UInt8>) -> Bool effects { read(text) } {
+    match parse_address(text) {
+        AddressValue(_, _, _, _) => false,
+        AddressInvalid => true,
+    }
+}
+
+function numbers() -> UInt8 effects {} {
+    if number(&"8080", 0, 65535, 8080) == false { return 1 }
+    if number(&"0", 0, 65535, 0) == false { return 2 }
+    if number(&"65535", 0, 65535, 65535) == false { return 3 }
+    if no_number(&"65536", 0, 65535) == false { return 4 }
+    if no_number(&"0", 1, 600000) == false { return 5 }
+    if no_number(&"", 0, 65535) == false { return 6 }
+    if no_number(&"80a", 0, 65535) == false { return 7 }
+    if no_number(&"-1", 0, 65535) == false { return 8 }
+    if no_number(&" 80", 0, 65535) == false { return 9 }
+    if no_number(&"99999999999999999999999", 0, 65535) == false { return 10 }
+    0
+}
+
+function addresses() -> UInt8 effects {} {
+    if address(&"127.0.0.1", 127, 0, 0, 1) == false { return 20 }
+    if address(&"0.0.0.0", 0, 0, 0, 0) == false { return 21 }
+    if address(&"255.255.255.255", 255, 255, 255, 255) == false { return 22 }
+    if address(&"10.20.30.40", 10, 20, 30, 40) == false { return 23 }
+    if no_address(&"") == false { return 24 }
+    if no_address(&"127.0.0.1.") == false { return 25 }
+    if no_address(&"127.0.0") == false { return 26 }
+    if no_address(&"127.0.0.1.2") == false { return 27 }
+    if no_address(&"256.0.0.1") == false { return 28 }
+    if no_address(&"127..0.1") == false { return 29 }
+    if no_address(&".127.0.0.1") == false { return 30 }
+    if no_address(&"127.0.0.01") == false { return 31 }
+    if no_address(&"1270.0.0.1") == false { return 32 }
+    if no_address(&"localhost") == false { return 33 }
+    if no_address(&"127.0.0.1 ") == false { return 34 }
+    0
+}
+
+function main() -> UInt8 effects {} {
+    let parsed = numbers()
+    if parsed != 0 { return parsed }
+    addresses()
+}

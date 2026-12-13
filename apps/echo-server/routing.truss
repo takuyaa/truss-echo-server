@@ -1,0 +1,82 @@
+// The functional core of the echo service. Nothing here performs I/O, so the
+// routing table is checked by the compiler and exercised by plain unit tests.
+
+enum Outcome {
+    // POST /echo: the request body is returned unchanged.
+    Echoed,
+    // GET or HEAD /healthz: the process is up and serving.
+    Healthy,
+    NotFound,
+    EchoMethodNotAllowed,
+    HealthMethodNotAllowed,
+}
+
+function same(text: &Slice<UInt8>, expected: &Slice<UInt8>) -> Bool
+    effects { read(text), read(expected) }
+    terminates
+{
+    if text.len != expected.len { return false }
+    let mutable at: UnsignedWord = 0
+    while at < text.len
+        invariant at <= text.len
+        decreases to_natural(text.len) - to_natural(at)
+    {
+        if text[at] != expected[at] { return false }
+        at = at + 1
+    }
+    true
+}
+
+// The path excludes the query. Paths are matched exactly and case-sensitively.
+function decide(method: S.PlainMethod, path: &Slice<UInt8>) -> Outcome imports S = PlainHttp
+    effects { read(path) }
+    terminates
+{
+    if same(path, &"/echo") {
+        return match method {
+            PlainPost => Echoed,
+            PlainGet => EchoMethodNotAllowed,
+            PlainHead => EchoMethodNotAllowed,
+            PlainOtherMethod => EchoMethodNotAllowed,
+        }
+    }
+    if same(path, &"/healthz") {
+        return match method {
+            PlainGet => Healthy,
+            PlainHead => Healthy,
+            PlainPost => HealthMethodNotAllowed,
+            PlainOtherMethod => HealthMethodNotAllowed,
+        }
+    }
+    NotFound
+}
+
+function status_of(outcome: Outcome) -> UInt16
+    ensures result >= 200 and result <= 599
+    terminates
+{
+    match outcome {
+        Echoed => 200,
+        Healthy => 200,
+        NotFound => 404,
+        EchoMethodNotAllowed => 405,
+        HealthMethodNotAllowed => 405,
+    }
+}
+
+// The method token of a request line: the bytes before the first space,
+// capped so that a log record stays small.
+function method_end(request: &Slice<UInt8>) -> UnsignedWord
+    effects { read(request) }
+    ensures result <= request.len and result <= 16
+    terminates
+{
+    let mutable at: UnsignedWord = 0
+    while at < request.len and at < 16 and request[at] != ' '
+        invariant at <= request.len and at <= 16
+        decreases 16 - to_natural(at)
+    {
+        at = at + 1
+    }
+    at
+}

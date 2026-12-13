@@ -1,0 +1,55 @@
+// The routing table, checked without a socket. The exit status names the
+// first failed expectation.
+
+function code(outcome: Outcome) -> UInt8 terminates {
+    match outcome {
+        Echoed => 1,
+        Healthy => 2,
+        NotFound => 3,
+        EchoMethodNotAllowed => 4,
+        HealthMethodNotAllowed => 5,
+    }
+}
+
+function routes() -> UInt8 imports S = PlainHttp effects {} {
+    if code(decide(PlainPost, &"/echo")) != 1 { return 1 }
+    if code(decide(PlainGet, &"/echo")) != 4 { return 2 }
+    if code(decide(PlainHead, &"/echo")) != 4 { return 3 }
+    if code(decide(PlainOtherMethod, &"/echo")) != 4 { return 4 }
+    if code(decide(PlainGet, &"/healthz")) != 2 { return 5 }
+    if code(decide(PlainHead, &"/healthz")) != 2 { return 6 }
+    if code(decide(PlainPost, &"/healthz")) != 5 { return 7 }
+    if code(decide(PlainOtherMethod, &"/healthz")) != 5 { return 8 }
+    // Paths match exactly: no prefix, suffix, case folding, or empty path.
+    if code(decide(PlainPost, &"/echo/")) != 3 { return 9 }
+    if code(decide(PlainPost, &"/ECHO")) != 3 { return 10 }
+    if code(decide(PlainPost, &"/ech")) != 3 { return 11 }
+    if code(decide(PlainGet, &"/")) != 3 { return 12 }
+    if code(decide(PlainGet, &"")) != 3 { return 13 }
+    if code(decide(PlainGet, &"/healthz/live")) != 3 { return 14 }
+    0
+}
+
+function statuses() -> UInt8 effects {} {
+    if status_of(Echoed) != 200 or status_of(Healthy) != 200 { return 20 }
+    if status_of(NotFound) != 404 { return 21 }
+    if status_of(EchoMethodNotAllowed) != 405 or status_of(HealthMethodNotAllowed) != 405 { return 22 }
+    0
+}
+
+function methods() -> UInt8 effects {} {
+    if method_end(&"GET / HTTP/1.1\r\n") != 3 { return 30 }
+    if method_end(&"DELETE /x HTTP/1.1\r\n") != 6 { return 31 }
+    if method_end(&"") != 0 { return 32 }
+    // A token without a space is cut at sixteen bytes.
+    if method_end(&"ABCDEFGHIJKLMNOPQRSTUVWXYZ") != 16 { return 33 }
+    0
+}
+
+function main() -> UInt8 effects {} {
+    let routed = routes()
+    if routed != 0 { return routed }
+    let mapped = statuses()
+    if mapped != 0 { return mapped }
+    methods()
+}

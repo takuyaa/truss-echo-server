@@ -1,0 +1,204 @@
+// The imperative shell: configuration, the listener, the serve loop, logging,
+// and shutdown. Request decisions are made in routing.truss.
+
+// PLAIN_HTTP_WORK_BYTES. A contract constant cannot size an array here.
+const WORK_BYTES: UnsignedWord = 282784
+const REQUEST_BYTES: UnsignedWord = 73728
+const TURN_MILLISECONDS: UInt32 = 50
+
+function monotonic() -> UnsignedWord imports C = Clock effects { host_io } {
+    match C.monotonic_nanoseconds() {
+        Reading(value) => value,
+        ClockUnavailable => 0,
+    }
+}
+
+// SIGINT and SIGTERM are blocked and polled so that a signal never
+// interrupts a response in the middle.
+function shutdown_requested(signals: &G.Subscription) -> Bool imports G = Signal
+    effects { host_io, read(signals) }
+{
+    match G.wait(signals, 0) {
+        InterruptReceived => true,
+        TerminationReceived => true,
+        SignalIdle => false,
+        SignalInterrupted => false,
+        SignalWaitInactive => false,
+        SignalWaitLimit => false,
+        SignalWaitFailed(_) => false,
+    }
+}
+
+// Answer one delivered request and write its access log record.
+function handle(work: &mutable Slice<UInt8>, request: &Slice<UInt8>, ready: &S.PlainRequest) -> ()
+    imports S = PlainHttp
+    effects { host_io, read(work), write(work), read(request), read(ready) }
+    requires ready.path_start <= ready.path_end and ready.path_end <= ready.head_end
+        and ready.head_end <= ready.body_end and ready.body_end <= request.len
+{
+    let outcome = decide(ready.method, &request[ready.path_start..ready.path_end])
+    let status = status_of(outcome)
+    let mutable response_bytes: UnsignedWord = 0
+    let reply = match outcome {
+        Echoed => {
+            // The body goes back with the media type it arrived with. The
+            // sandbox policy keeps a browser from running reflected markup.
+            response_bytes = ready.body_end - ready.head_end
+            let kind = S.field(&request[0..ready.head_end], &"content-type")
+            let typed = kind.found and kind.start < kind.end and kind.end <= ready.head_end
+            let first = if typed {
+                S.respond(work, ready.exchange, status, &request[kind.start..kind.end],
+                    &"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; sandbox\r\n",
+                    &request[ready.head_end..ready.body_end])
+            } else {
+                PlainInvalidReply
+            }
+            match first {
+                PlainInvalidReply => S.respond(work, ready.exchange, status, &"application/octet-stream",
+                    &"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; sandbox\r\n",
+                    &request[ready.head_end..ready.body_end]),
+                PlainAccepted => PlainAccepted,
+                PlainUnknownExchange => PlainUnknownExchange,
+                PlainReplyTooLarge => PlainReplyTooLarge,
+            }
+        },
+        Healthy => {
+            response_bytes = 16
+            S.respond(work, ready.exchange, status, &"application/json",
+                &"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n", &"{\"status\":\"ok\"}\n")
+        },
+        NotFound => {
+            response_bytes = 56
+            S.respond(work, ready.exchange, status, &"application/problem+json",
+                &"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n",
+                &"{\"type\":\"about:blank\",\"title\":\"Not Found\",\"status\":404}\n")
+        },
+        EchoMethodNotAllowed => {
+            response_bytes = 65
+            S.respond(work, ready.exchange, status, &"application/problem+json",
+                &"Allow: POST\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n",
+                &"{\"type\":\"about:blank\",\"title\":\"Method Not Allowed\",\"status\":405}\n")
+        },
+        HealthMethodNotAllowed => {
+            response_bytes = 65
+            S.respond(work, ready.exchange, status, &"application/problem+json",
+                &"Allow: GET, HEAD\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n",
+                &"{\"type\":\"about:blank\",\"title\":\"Method Not Allowed\",\"status\":405}\n")
+        },
+    }
+    let staged = match reply {
+        PlainAccepted => true,
+        PlainUnknownExchange => false,
+        PlainInvalidReply => false,
+        PlainReplyTooLarge => false,
+    }
+    // A reply to HEAD carries the head of the GET reply and no body.
+    let sent_bytes: UnsignedWord = match ready.method {
+        PlainHead => 0,
+        PlainGet => response_bytes,
+        PlainPost => response_bytes,
+        PlainOtherMethod => response_bytes,
+    }
+    log_request(&request[0..method_end(request)], &request[ready.path_start..ready.path_end], status,
+        ready.body_end - ready.head_end, sent_bytes, staged);
+}
+
+// Serve until a shutdown signal arrives and the open connections drain.
+function serve(server: &mutable S.Server, signals: &G.Subscription, timeouts: S.PlainTimeouts,
+    shutdown_milliseconds: UInt32) -> UInt8
+    imports S = PlainHttp, G = Signal, L = StructuredLog
+    effects { host_io, read(server), write(server), read(signals) }
+{
+    let mutable work: [UInt8; WORK_BYTES] = [0; WORK_BYTES]
+    let mutable request: [UInt8; REQUEST_BYTES] = [0; REQUEST_BYTES]
+    let mutable draining = false
+    let mutable drain_started: UnsignedWord = 0
+    while true {
+        if draining == false and shutdown_requested(signals) {
+            draining = true
+            drain_started = monotonic()
+            S.drain(&mutable work)
+            log_note(LogInfo, &"shutdown requested, draining connections");
+        }
+        match S.next(server, &mutable work, &mutable request, timeouts, TURN_MILLISECONDS) {
+            PlainRequestReady(ready) => { handle(&mutable work, &request, &ready) },
+            PlainWaiting => {},
+            PlainDrained => {
+                log_note(LogInfo, &"drained");
+                return 0
+            },
+            PlainStorageInvalid => {
+                log_note(LogError, &"server storage is invalid");
+                return 1
+            },
+            PlainFailed(error) => {
+                log_number(LogError, &"listener failed", &"error", UInt64(error));
+                return 1
+            },
+        };
+        if draining {
+            let now = monotonic()
+            if now < drain_started
+                or (now - drain_started) / 1000000 >= UnsignedWord(shutdown_milliseconds)
+            {
+                log_note(LogWarn, &"drain timed out, closing open connections");
+                return 1
+            }
+        }
+    }
+    1
+}
+
+// Log what is wrong with the configuration. False means that nothing is.
+function report_problem(problem: ConfigProblem) -> Bool imports L = StructuredLog effects { host_io } {
+    match problem {
+        ConfigValid => { return false },
+        InvalidHost => { log_note(LogError, &"ECHO_HOST must be a dotted IPv4 address"); },
+        InvalidPort => { log_note(LogError, &"PORT must be a number from 0 to 65535"); },
+        InvalidRequestTimeout => {
+            log_note(LogError, &"ECHO_REQUEST_TIMEOUT_MS must be a number from 1 to 600000");
+        },
+        InvalidWriteTimeout => { log_note(LogError, &"ECHO_WRITE_TIMEOUT_MS must be a number from 1 to 600000"); },
+        InvalidShutdownTimeout => {
+            log_note(LogError, &"ECHO_SHUTDOWN_TIMEOUT_MS must be a number from 0 to 600000");
+        },
+    };
+    true
+}
+
+// Exit status: 0 after a clean drain, 1 after a runtime failure, 2 for an
+// invalid configuration.
+function main() -> UInt8 imports S = PlainHttp, G = Signal, L = StructuredLog effects { host_io } {
+    let config = load_config()
+    if report_problem(config.problem) { return 2 }
+    let signals = G.subscribe(BothShutdownSignals)
+    let signal_error = G.open_error(&signals)
+    if signal_error != 0 {
+        log_number(LogError, &"cannot watch shutdown signals", &"error", UInt64(signal_error));
+        G.close(signals);
+        return 1
+    }
+    let mutable server = S.listen(S.PlainAddress {
+        first: config.first, second: config.second, third: config.third, fourth: config.fourth,
+    }, config.port)
+    let listen_error = S.listen_error(&server)
+    if listen_error != 0 {
+        log_number(LogError, &"cannot listen", &"error", UInt64(listen_error));
+        S.close(server);
+        G.close(signals);
+        return 1
+    }
+    // Scripts read the port from this record when PORT=0 let the host choose.
+    log_number(LogInfo, &"listening", &"port", UInt64(S.local_port(&server)));
+    let status = serve(&mutable server, &signals, S.PlainTimeouts {
+        request_milliseconds: config.request_milliseconds, write_milliseconds: config.write_milliseconds,
+    }, config.shutdown_milliseconds)
+    let closed = S.close(server)
+    G.close(signals);
+    if closed == false {
+        log_note(LogError, &"listener did not close cleanly");
+        return 1
+    }
+    log_number(LogInfo, &"stopped", &"exit_status", UInt64(status));
+    status
+}

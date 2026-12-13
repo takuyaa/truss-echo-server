@@ -1,0 +1,155 @@
+// Configuration comes from the environment and is validated before the
+// listener opens. A malformed value stops the process instead of being
+// replaced by a default.
+
+enum ConfigProblem {
+    ConfigValid, InvalidHost, InvalidPort, InvalidRequestTimeout, InvalidWriteTimeout, InvalidShutdownTimeout,
+}
+
+record Config {
+    problem: ConfigProblem,
+    first: UInt8,
+    second: UInt8,
+    third: UInt8,
+    fourth: UInt8,
+    port: UInt16,
+    request_milliseconds: UInt32,
+    write_milliseconds: UInt32,
+    shutdown_milliseconds: UInt32,
+}
+
+enum Setting { SettingValue(UInt64), SettingInvalid }
+enum AddressSetting { AddressValue(UInt8, UInt8, UInt8, UInt8), AddressInvalid }
+
+const MAXIMUM_TIMEOUT_MILLISECONDS: UInt64 = 600000
+
+// A whole decimal number within the inclusive range.
+function parse_setting(text: &Slice<UInt8>, minimum: UInt64, maximum: UInt64) -> Setting imports N = Numbers
+    effects { read(text) }
+    ensures match result {
+        SettingValue(value) => value >= minimum and value <= maximum,
+        SettingInvalid => true,
+    }
+{
+    match N.parse_decimal(text) {
+        NumberParsed(value) => if value >= minimum and value <= maximum { SettingValue(value) } else { SettingInvalid },
+        NumberEmpty => SettingInvalid,
+        NumberInvalidByte(_) => SettingInvalid,
+        NumberOverflow(_) => SettingInvalid,
+    }
+}
+
+// A dotted-quad IPv4 address. Leading zeros are rejected because some
+// parsers read them as octal.
+function parse_address(text: &Slice<UInt8>) -> AddressSetting
+    effects { read(text) }
+    terminates
+{
+    let mutable parts: [UInt8; 4] = [0; 4]
+    let mutable part: UnsignedWord = 0
+    let mutable value: UnsignedWord = 0
+    let mutable digits: UnsignedWord = 0
+    let mutable at: UnsignedWord = 0
+    while at < text.len
+        invariant at <= text.len
+        invariant part < 4
+        invariant value <= 255
+        invariant digits <= 3
+        decreases to_natural(text.len) - to_natural(at)
+    {
+        let byte = text[at]
+        if byte == '.' {
+            if digits == 0 or part == 3 { return AddressInvalid }
+            parts[part] = UInt8(value)
+            part = part + 1
+            value = 0
+            digits = 0
+        } else if byte >= '0' and byte <= '9' {
+            if digits == 3 or (digits > 0 and value == 0) { return AddressInvalid }
+            let next = value * 10 + UnsignedWord(byte - '0')
+            if next > 255 { return AddressInvalid }
+            value = next
+            digits = digits + 1
+        } else {
+            return AddressInvalid
+        }
+        at = at + 1
+    }
+    if part != 3 or digits == 0 { return AddressInvalid }
+    parts[3] = UInt8(value)
+    AddressValue(parts[0], parts[1], parts[2], parts[3])
+}
+
+// An unset or empty variable selects the fallback.
+function env_setting(name: &Slice<UInt8>, fallback: UInt64, minimum: UInt64, maximum: UInt64) -> Setting
+    imports E = Env
+    effects { host_io, read(name) }
+    requires fallback >= minimum and fallback <= maximum
+    ensures match result {
+        SettingValue(value) => value >= minimum and value <= maximum,
+        SettingInvalid => true,
+    }
+{
+    let mutable text: [UInt8; 32] = [0; 32]
+    match E.lookup(name, &mutable text) {
+        EnvWritten(count) => parse_setting(&text[0..count], minimum, maximum),
+        EnvMissing => SettingValue(fallback),
+        EnvEmpty => SettingValue(fallback),
+        EnvInsufficient(_) => SettingInvalid,
+        EnvInvalidName => SettingInvalid,
+        EnvValueLimit => SettingInvalid,
+        EnvEntryLimit => SettingInvalid,
+    }
+}
+
+// An unset or empty ECHO_HOST selects the loopback interface.
+function env_address() -> AddressSetting imports E = Env
+    effects { host_io }
+{
+    let mutable text: [UInt8; 16] = [0; 16]
+    match E.lookup(&"ECHO_HOST", &mutable text) {
+        EnvWritten(count) => parse_address(&text[0..count]),
+        EnvMissing => AddressValue(127, 0, 0, 1),
+        EnvEmpty => AddressValue(127, 0, 0, 1),
+        EnvInsufficient(_) => AddressInvalid,
+        EnvInvalidName => AddressInvalid,
+        EnvValueLimit => AddressInvalid,
+        EnvEntryLimit => AddressInvalid,
+    }
+}
+
+// Defaults: loopback only, port 8080, ten-second request and write timeouts,
+// and five seconds to drain on shutdown. PORT=0 asks for any free port.
+function load_config() -> Config effects { host_io } {
+    let mutable config = Config {
+        problem: ConfigValid,
+        first: 127, second: 0, third: 0, fourth: 1,
+        port: 8080, request_milliseconds: 10000, write_milliseconds: 10000, shutdown_milliseconds: 5000,
+    }
+    match env_address() {
+        AddressValue(first, second, third, fourth) => {
+            config.first = first
+            config.second = second
+            config.third = third
+            config.fourth = fourth
+        },
+        AddressInvalid => { config.problem = InvalidHost; return config },
+    };
+    match env_setting(&"PORT", 8080, 0, 65535) {
+        SettingValue(value) => { config.port = UInt16(value) },
+        SettingInvalid => { config.problem = InvalidPort; return config },
+    };
+    match env_setting(&"ECHO_REQUEST_TIMEOUT_MS", 10000, 1, MAXIMUM_TIMEOUT_MILLISECONDS) {
+        SettingValue(value) => { config.request_milliseconds = UInt32(value) },
+        SettingInvalid => { config.problem = InvalidRequestTimeout; return config },
+    };
+    match env_setting(&"ECHO_WRITE_TIMEOUT_MS", 10000, 1, MAXIMUM_TIMEOUT_MILLISECONDS) {
+        SettingValue(value) => { config.write_milliseconds = UInt32(value) },
+        SettingInvalid => { config.problem = InvalidWriteTimeout; return config },
+    };
+    match env_setting(&"ECHO_SHUTDOWN_TIMEOUT_MS", 5000, 0, MAXIMUM_TIMEOUT_MILLISECONDS) {
+        SettingValue(value) => { config.shutdown_milliseconds = UInt32(value) },
+        SettingInvalid => { config.problem = InvalidShutdownTimeout; return config },
+    };
+    config
+}
