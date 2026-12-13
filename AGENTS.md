@@ -76,6 +76,11 @@ make fmt
   native build comes back, the whole provider replays under both compilers with `listen` taking scalar
   parameters and building the reactor in one private function, and an `ensures` on `token`.
 - `log.truss` is split into small functions to stay inside the proof-search budget.
+- The provider copies request and response bodies with its own `copy_bytes` and `copy_same`, not with the
+  standard `Bytes.copy`. The standard copy took 94% of the server's time on a 64 KiB echo. A loop with
+  one plain index over slices cut to the range beforehand is about ten times faster with this compiler
+  (the skill's `references/pitfalls.md` has the reduced case), so keep `copy_same` in that shape. The
+  short copies in `stamp` and `dated` still use `Bytes.copy`.
 - Every function that does not touch the host claims `terminates`, in the application and in the
   contract (`field`, `respond`, `date`, `drain`, `draining`). A function that calls `Env`, `Clock`,
   `LogSink`, `Signal`, or the reactor cannot, because those operations do not promise it. That is why

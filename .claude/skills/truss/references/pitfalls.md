@@ -123,6 +123,16 @@ Two more:
   without `terminates` can trap on an out-of-range index, range, subtraction, overflow, or conversion.
   In a provider the same function does not get that far: publication requires every function to be
   proved free of traps. Deferred cleanups do not run on a trap.
+- **The shape of a loop decides how fast it runs.** There is no bulk copy: no built-in, no host
+  operation, and no optimization setting on `truss build`. A loop that indexes both slices with one
+  plain local, `destination[i] = source[i]`, over arguments the caller already cut to the range
+  (`copy_same(&mutable d[at..at + n], &s[offset..offset + n])`), stays in registers: 7 instructions and
+  0.45 ns a byte on Apple silicon. An expression inside the subscript,
+  `destination[at + index] = source[offset + index]`, goes through the stack instead: about 50
+  instructions and 5 ns a byte. The standard `Bytes.copy` is written that way, and unrolling by hand
+  with `[i + 1]` is as slow. Binding the sum to a local first, or advancing two locals, lands in
+  between (1.2 to 1.4 ns). For more than a few hundred bytes, slice at the call and copy with one index
+  (checked, timing 3000 copies of 64 KiB).
 - **`UInt16(a * b)` multiplies first, at the operand width.** Convert the operands, not the product
   (documented and exercised in `examples/proofs`).
 - **The compiler reports one error per run.** Do not infer that the rest of the file is clean.

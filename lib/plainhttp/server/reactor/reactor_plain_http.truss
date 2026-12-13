@@ -146,6 +146,40 @@ implementation ReactorPlainHttp of PlainHttp {
             and set_byte(work, at + 61, bit(peer.linger))
     }
 
+    // Copy source over a destination of the same length. Both slices are
+    // indexed by one plain local, the form the compiler keeps in registers.
+    private function copy_same(destination: &mutable Slice<UInt8>, source: &Slice<UInt8>) -> Bool
+        effects { write(destination), read(source) }
+        terminates
+    {
+        if destination.len != source.len { return false }
+        let mutable at: UnsignedWord = 0
+        while at < source.len
+            invariant at <= source.len
+            invariant destination.len == source.len
+            decreases to_natural(source.len) - to_natural(at)
+        {
+            destination[at] = source[at]
+            at = at + 1
+        }
+        true
+    }
+
+    // Copy length bytes of source from offset to destination at at. False
+    // means that a range does not fit, and then nothing is written.
+    private function copy_bytes(destination: &mutable Slice<UInt8>, at: UnsignedWord, source: &Slice<UInt8>,
+        offset: UnsignedWord, length: UnsignedWord) -> Bool
+        effects { write(destination), read(source) }
+        terminates
+    {
+        if at > destination.len or length > destination.len - at or offset > source.len
+            or length > source.len - offset
+        {
+            return false
+        }
+        copy_same(&mutable destination[at..at + length], &source[offset..offset + length])
+    }
+
     private function draining_now(work: &Slice<UInt8>) -> Bool effects { read(work) } terminates {
         byte(work, DRAINING_AT) != 0
     }
@@ -411,7 +445,7 @@ implementation ReactorPlainHttp of PlainHttp {
             reject(server, work, index, 400, found.minor, now);
             return None
         }
-        if B.copy(request, 0, &work, window(index), found.body_end).ok == false {
+        if copy_bytes(request, 0, &work, window(index), found.body_end) == false {
             retire(server, work, index, &peer);
             return None
         }
@@ -736,9 +770,10 @@ implementation ReactorPlainHttp of PlainHttp {
         if head_end == 0 or head_end > REPLY_HEAD_BYTES { return PlainInvalidReply }
         let mutable end = head_end
         if peer.head_only == false and body.len != 0 {
-            let copied = B.copy(&mutable work[start..start + OUTPUT_BYTES], head_end, body, 0, body.len)
-            if copied.ok == false { return PlainInvalidReply }
-            end = copied.next
+            if copy_bytes(&mutable work[start..start + OUTPUT_BYTES], head_end, body, 0, body.len) == false {
+                return PlainInvalidReply
+            }
+            end = head_end + body.len
         }
         peer.phase = PHASE_WRITING
         peer.pending = end
