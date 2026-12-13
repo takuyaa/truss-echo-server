@@ -1,0 +1,92 @@
+// Core syntax in one runnable file: constants, records, enums, match, Option
+// and Result, try, loops, slices, effects, and integer operations.
+// The exit status names the first failed step.
+
+const LIMIT: UInt16 = 300
+
+record Span { start: UnsignedWord, end: UnsignedWord }
+
+enum Token { Word(Span), Number(UInt16), End }
+
+enum ParseError { Empty, NotADigit(UInt8), TooLarge }
+
+// A character literal is the numeric code of one ASCII character.
+function digit(byte: UInt8) -> Result<UInt16, ParseError> {
+    if byte < '0' or byte > '9' { return Error(NotADigit(byte)) }
+    Success(UInt16(byte - '0'))
+}
+
+// Reading through a borrowed parameter needs a read effect.
+function parse(input: &Slice<UInt8>) -> Result<UInt16, ParseError>
+    effects { read(input) }
+{
+    if input.len == 0 { return Error(Empty) }
+    let mutable value: UInt16 = 0
+    let mutable at: UnsignedWord = 0
+    while at < input.len {
+        // try unwraps Success or returns the Error from this function.
+        let next = try digit(input[at])
+        // checked_* returns a Result where ordinary arithmetic would trap.
+        value = match checked_multiply(value, 10) {
+            Success(scaled) => match checked_add(scaled, next) {
+                Success(sum) => sum,
+                Error(_) => { return Error(TooLarge) },
+            },
+            Error(_) => { return Error(TooLarge) },
+        }
+        at = at + 1
+    }
+    if value > LIMIT { return Error(TooLarge) }
+    Success(value)
+}
+
+function classify(input: &Slice<UInt8>) -> Token
+    effects { read(input) }
+{
+    if input.len == 0 { return Token.End }
+    match parse(input) {
+        Success(value) => Number(value),
+        Error(_) => Word(Span { start: 0, end: input.len }),
+    }
+}
+
+// Writing through a borrowed parameter needs a write effect.
+function fill(output: &mutable Slice<UInt8>, value: UInt8) -> ()
+    effects { write(output) }
+{
+    let mutable at: UnsignedWord = 0
+    while at < output.len {
+        output[at] = value
+        at = at + 1
+    }
+}
+
+function main() -> UInt8 {
+    match parse(&"123") {
+        Success(value) => if value != 123 { return 1 },
+        Error(_) => { return 2 },
+    };
+    match parse(&"12a") {
+        Success(_) => { return 3 },
+        Error(error) => match error {
+            NotADigit(byte) => if byte != 'a' { return 4 },
+            Empty => { return 5 },
+            TooLarge => { return 6 },
+        },
+    };
+    // A string literal is a byte sequence. Bind it, then lend it.
+    let text = "hello"
+    match classify(&text[0..4]) {
+        Word(span) => if span.end != 4 { return 7 },
+        Number(_) => { return 8 },
+        End => { return 9 },
+    };
+    // Two views of one array: the range is half-open.
+    let mutable buffer: [UInt8; 4] = [0; 4]
+    fill(&mutable buffer[1..3], 7)
+    if buffer[0] != 0 or buffer[1] != 7 or buffer[2] != 7 or buffer[3] != 0 { return 10 }
+    // Conversions are explicit and operands share one type.
+    let wide: UInt16 = 258
+    if wrapping_add(UInt8(wide modulo 256), 254) != 0 { return 11 }
+    0
+}

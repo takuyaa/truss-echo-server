@@ -1,0 +1,63 @@
+// A provider that passes proof publication. Check it with
+//   sh ../../scripts/try-provider.sh contract.truss provider.truss
+// Each function below is the accepted form of something publication rejects;
+// the rejected forms are listed in references/proofs.md, "Provider proofs".
+implementation LoopTally of Tally {
+    // Types a provider needs are private records inside this block. An enum
+    // cannot be declared here, and declarations at the top level of this file
+    // are not visible inside the block.
+    private record Scan { at: UnsignedWord, count: UnsignedWord }
+
+    representation Counter { value: UInt8, step: UInt8 }
+
+    // Every function of a provider is proved free of traps, with or without
+    // terminates. The invariant bounds the index for input[scan.at] and keeps
+    // count from overflowing.
+    private function count_spaces(input: &Slice<UInt8>) -> UnsignedWord effects { read(input) } {
+        let mutable scan = Scan { at: 0, count: 0 }
+        while scan.at < input.len
+            invariant scan.at <= input.len and scan.count <= scan.at
+        {
+            if input[scan.at] == 32 { scan.count = scan.count + 1 }
+            scan.at = scan.at + 1
+        }
+        scan.count
+    }
+
+    // The helper promises nothing about limit, so the operation establishes
+    // its own postcondition with a comparison at run time. Returning
+    // count_spaces(input) directly fails with "could not derive a required
+    // package.proof witness: spaces".
+    function spaces(input: &Slice<UInt8>, limit: UnsignedWord) -> UnsignedWord {
+        let count = count_spaces(input)
+        if count <= limit { count } else { limit }
+    }
+
+    // The other way to carry a postcondition through a helper: state it
+    // exactly on the helper, and let the requires clause rule out the trap.
+    private function difference(end: UnsignedWord, start: UnsignedWord) -> UnsignedWord
+        requires start <= end
+        ensures to_natural(result) + to_natural(start) == to_natural(end)
+    {
+        end - start
+    }
+
+    function width(span: Span) -> UnsignedWord {
+        if span.end < span.start { return 0 }
+        difference(span.end, span.start)
+    }
+
+    // A constructor of scalar fields may branch and compute. One that stores
+    // another contract's resource is far more restricted; see proofs.md. A
+    // wrapping_add here would be rejected with "package.proof does not
+    // support these declarations yet: open".
+    function open(start: UInt8) -> Counter {
+        let step: UInt8 = if start > 9 { 2 } else { 1 }
+        Counter { value: start, step: step }
+    }
+
+    function value(counter: &Counter) -> UInt8 { counter.value }
+
+    // An owned parameter has to be consumed, released, or returned.
+    function close(counter: Counter) -> () { consume(counter); }
+}

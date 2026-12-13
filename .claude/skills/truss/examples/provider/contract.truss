@@ -1,0 +1,24 @@
+// The contract half of the provider example. Records and constants that a
+// contract publishes are declared at the top level of its file: inside the
+// contract block they are rejected with "invalid function declaration".
+record Span { start: UnsignedWord, end: UnsignedWord }
+
+contract Tally {
+    opaque resource type Counter
+
+    // Count the spaces in the input, never reporting more than limit.
+    function spaces(input: &Slice<UInt8>, limit: UnsignedWord) -> UnsignedWord
+        effects { read(input) }
+        ensures result <= limit
+
+    function width(span: Span) -> UnsignedWord
+        ensures if span.end >= span.start {
+            to_natural(result) + to_natural(span.start) == to_natural(span.end)
+        } else {
+            result == 0
+        }
+
+    function open(start: UInt8) -> Counter
+    function value(counter: &Counter) -> UInt8 effects { read(counter) }
+    function close(counter: Counter) -> ()
+}

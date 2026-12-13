@@ -1,0 +1,186 @@
+// Contracts and loop proofs. Every function here is checked for every input
+// its preconditions admit, not only for the values main happens to pass.
+
+record Budget { remaining: UInt32 }
+
+// requires: the caller's obligation. ensures: the caller's facts afterwards.
+// old(...) is the value on entry. to_natural(...) does the arithmetic in
+// unbounded integers, so the sum cannot overflow inside the proof.
+function spend(budget: &mutable Budget, amount: UInt32) -> UInt32
+    effects { read(budget), write(budget) }
+    requires amount <= budget.remaining
+    ensures result == budget.remaining
+        and to_natural(budget.remaining) + to_natural(amount) == to_natural(old(budget.remaining))
+    terminates
+{
+    budget.remaining = budget.remaining - amount
+    budget.remaining
+}
+
+// A search whose contract says what a hit and a miss mean. The loop states
+// one invariant clause per line, which keeps each obligation separate.
+function find(input: &Slice<UInt8>, key: UInt8) -> Option<UnsignedWord>
+    effects { read(input) }
+    ensures match result {
+        Some(at) => at < input.len and input[at] == key,
+        None => forall(i, input.len, input[i] != key),
+    }
+    terminates
+{
+    let mutable at: UnsignedWord = 0
+    while at < input.len
+        invariant at <= input.len
+        invariant forall(i, at, input[i] != key)
+        decreases to_natural(input.len) - to_natural(at)
+    {
+        if input[at] == key { return Some(at) }
+        at = at + 1
+    }
+    None
+}
+
+// A caller sees the contract of find and never its body. The bound on the
+// result follows from the Some arm of that contract.
+function first_field(line: &Slice<UInt8>) -> UnsignedWord
+    effects { read(line) }
+    ensures result <= line.len
+    terminates
+{
+    match find(line, ' ') {
+        Some(at) => at,
+        None => line.len,
+    }
+}
+
+// A forall fact is used by instantiating it at a witness in its range.
+function absent_at(input: &Slice<UInt8>, key: UInt8, witness: UnsignedWord) -> Bool
+    effects { read(input) }
+    requires witness < input.len
+    ensures if result { input[witness] != key } else { true }
+    terminates
+{
+    match find(input, key) {
+        Some(_) => false,
+        None => {
+            proof { assert instantiate(i, input.len, input[i] != key, witness) }
+            true
+        },
+    }
+}
+
+// A universal over a window that does not start at zero: count elements from
+// start, written values[start + j]. Here it says no later element equals key.
+// A guarded claim may hold a different claim in each branch.
+function last_index(input: &Slice<UInt8>, key: UInt8) -> Option<UnsignedWord>
+    effects { read(input) }
+    ensures match result {
+        Some(at) => at < input.len and input[at] == key
+            and forall(j, input.len - at - 1, input[at + 1 + j] != key),
+        None => forall(i, input.len, input[i] != key),
+    }
+    terminates
+{
+    let mutable found: Bool = false
+    let mutable last: UnsignedWord = 0
+    let mutable at: UnsignedWord = 0
+    while at < input.len
+        invariant at <= input.len
+        invariant if found { last < at and input[last] == key } else { forall(i, at, input[i] != key) }
+        invariant if found { forall(j, at - last - 1, input[last + 1 + j] != key) } else { true }
+        decreases to_natural(input.len) - to_natural(at)
+    {
+        if input[at] == key {
+            found = true
+            last = at
+        }
+        at = at + 1
+    }
+    if found { Some(last) } else { None }
+}
+
+// Instantiating a window claim takes a witness relative to the window start.
+function differs_after_last(input: &Slice<UInt8>, key: UInt8, probe: UnsignedWord) -> Bool
+    effects { read(input) }
+    requires probe < input.len
+    ensures if result { input[probe] != key } else { true }
+    terminates
+{
+    match last_index(input, key) {
+        Some(at) => {
+            if probe <= at { return false }
+            proof { assert instantiate(j, input.len - at - 1, input[at + 1 + j] != key, probe - at - 1) }
+            true
+        },
+        None => {
+            proof { assert instantiate(i, input.len, input[i] != key, probe) }
+            true
+        },
+    }
+}
+
+// same_bytes(a, a_start, b, b_start, count) relates two byte windows.
+function copy_prefix(input: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> UnsignedWord
+    effects { read(input), write(output) }
+    requires input.len <= output.len
+    ensures result == input.len and same_bytes(output, 0, old(input), 0, result)
+    terminates
+{
+    let mutable copied: UnsignedWord = 0
+    while copied < input.len
+        invariant copied <= input.len
+        invariant same_bytes(output, 0, old(input), 0, copied)
+        decreases to_natural(input.len) - to_natural(copied)
+    {
+        output[copied] = input[copied]
+        copied = copied + 1
+    }
+    copied
+}
+
+// Widen before multiplying so the product fits the result type.
+function area(width: UInt8, height: UInt8) -> UInt16
+    ensures result <= 65025
+    terminates
+{
+    UInt16(width) * UInt16(height)
+}
+
+// A guard before a subtraction is the usual way to make it provably safe.
+function remaining(used: UnsignedWord, capacity: UnsignedWord) -> UnsignedWord
+    ensures result <= capacity
+    terminates
+{
+    if used > capacity { return 0 }
+    capacity - used
+}
+
+function main() -> UInt8 {
+    let mutable budget = Budget { remaining: 8 }
+    let left = spend(&mutable budget, 3)
+    // Erased before execution. It holds because of the contract of spend.
+    proof { assert left == 5 and budget.remaining == 5 }
+
+    let line = "GET /healthz"
+    if first_field(&line) != 3 { return 1 }
+    if absent_at(&line, '?', 4) == false { return 2 }
+    // A statement-position match: an arm with nothing to do is an empty block.
+    match last_index(&line, 'e') {
+        Some(at) => if at != 6 { return 6 },
+        None => { return 7 },
+    };
+    match last_index(&line[0..0], 'e') {
+        Some(_) => { return 8 },
+        None => {},
+    };
+    if differs_after_last(&line, 'e', 7) == false { return 9 }
+    if differs_after_last(&line, 'e', 6) { return 10 }
+
+    let input: [UInt8; 3] = [12, 34, 56]
+    let mutable output: [UInt8; 4] = [0, 0, 0, 99]
+    let count = copy_prefix(&input, &mutable output)
+    if count != 3 or output[2] != 56 or output[3] != 99 { return 3 }
+
+    if area(255, 255) != 65025 { return 4 }
+    if remaining(3, 10) != 7 or remaining(11, 10) != 0 { return 5 }
+    0
+}
