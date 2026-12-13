@@ -30,6 +30,7 @@ function parse_setting(text: &Slice<UInt8>, minimum: UInt64, maximum: UInt64) ->
         SettingValue(value) => value >= minimum and value <= maximum,
         SettingInvalid => true,
     }
+    terminates
 {
     match N.parse_decimal(text) {
         NumberParsed(value) => if value >= minimum and value <= maximum { SettingValue(value) } else { SettingInvalid },

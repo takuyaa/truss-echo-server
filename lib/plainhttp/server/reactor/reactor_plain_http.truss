@@ -51,6 +51,7 @@ implementation ReactorPlainHttp of PlainHttp {
 
     private function idle_peer() -> Peer
         ensures result.used == 0 and result.consumed == 0 and result.pending == 0 and result.sent == 0
+        terminates
     {
         Peer { generation: 0, used: 0, consumed: 0, pending: 0, sent: 0, deadline: 0, serial: 0,
             phase: PHASE_FREE, minor: 1, keep_alive: false, head_only: false, parsed: false, linger: false }
@@ -59,12 +60,14 @@ implementation ReactorPlainHttp of PlainHttp {
     // Peer zero uses the first window and row. Any other index selects the second.
     private function row(index: UInt8) -> UnsignedWord
         ensures result == STATE_AT or result == STATE_AT + ROW_BYTES
+        terminates
     {
         if index == 0 { STATE_AT } else { STATE_AT + ROW_BYTES }
     }
 
     private function window(index: UInt8) -> UnsignedWord
         ensures result == 0 or result == PEER_BYTES
+        terminates
     {
         if index == 0 { 0 } else { PEER_BYTES }
     }
@@ -76,6 +79,7 @@ implementation ReactorPlainHttp of PlainHttp {
 
     private function word(work: &Slice<UInt8>, at: UnsignedWord) -> UnsignedWord
         imports O = ByteOrder effects { read(work) }
+        terminates
     {
         if at > work.len or work.len - at < 8 { return 0 }
         O.read_little_64(&work[at..at + 8])
@@ -83,31 +87,34 @@ implementation ReactorPlainHttp of PlainHttp {
 
     private function set_word(work: &mutable Slice<UInt8>, at: UnsignedWord, value: UnsignedWord) -> Bool
         imports O = ByteOrder effects { write(work) }
+        terminates
     {
         if at > work.len or work.len - at < 8 { return false }
         O.write_little_64(&mutable work[at..at + 8], value);
         true
     }
 
-    private function byte(work: &Slice<UInt8>, at: UnsignedWord) -> UInt8 effects { read(work) } {
+    private function byte(work: &Slice<UInt8>, at: UnsignedWord) -> UInt8 effects { read(work) } terminates {
         if at < work.len { work[at] } else { 0 }
     }
 
     private function set_byte(work: &mutable Slice<UInt8>, at: UnsignedWord, value: UInt8) -> Bool
         effects { write(work) }
+        terminates
     {
         if at >= work.len { return false }
         work[at] = value
         true
     }
 
-    private function bit(value: Bool) -> UInt8 { if value { 1 } else { 0 } }
+    private function bit(value: Bool) -> UInt8 terminates { if value { 1 } else { 0 } }
 
     // The workspace belongs to the caller, so a row that could not have been
     // written by store_peer is read as a free peer.
     private function load_peer(work: &Slice<UInt8>, index: UInt8) -> Peer effects { read(work) }
         ensures result.used <= INPUT_BYTES and result.consumed <= result.used
             and result.pending <= OUTPUT_BYTES and result.sent <= result.pending
+        terminates
     {
         let at = row(index)
         let peer = Peer {
@@ -127,6 +134,7 @@ implementation ReactorPlainHttp of PlainHttp {
 
     private function store_peer(work: &mutable Slice<UInt8>, index: UInt8, peer: &Peer) -> Bool
         effects { write(work), read(peer) }
+        terminates
     {
         let at = row(index)
         set_word(work, at, peer.generation) and set_word(work, at + 8, peer.used)
@@ -138,7 +146,7 @@ implementation ReactorPlainHttp of PlainHttp {
             and set_byte(work, at + 61, bit(peer.linger))
     }
 
-    private function draining_now(work: &Slice<UInt8>) -> Bool effects { read(work) } {
+    private function draining_now(work: &Slice<UInt8>) -> Bool effects { read(work) } terminates {
         byte(work, DRAINING_AT) != 0
     }
 
@@ -160,12 +168,13 @@ implementation ReactorPlainHttp of PlainHttp {
         }
     }
 
-    private function leap(year: UnsignedWord) -> Bool {
+    private function leap(year: UnsignedWord) -> Bool terminates {
         (year modulo 4 == 0 and year modulo 100 != 0) or year modulo 400 == 0
     }
 
     private function year_days(year: UnsignedWord) -> UnsignedWord
         ensures result == 365 or result == 366
+        terminates
     {
         if leap(year) { 366 } else { 365 }
     }
@@ -173,6 +182,7 @@ implementation ReactorPlainHttp of PlainHttp {
     // Months count from zero.
     private function month_days(year: UnsignedWord, month: UnsignedWord) -> UnsignedWord
         ensures result >= 28 and result <= 31
+        terminates
     {
         if month == 1 {
             if leap(year) { 29 } else { 28 }
@@ -185,6 +195,7 @@ implementation ReactorPlainHttp of PlainHttp {
 
     private function two_digits(output: &mutable Slice<UInt8>, at: UnsignedWord, value: UnsignedWord) -> Bool
         effects { write(output) }
+        terminates
     {
         if at > output.len or output.len - at < 2 or value > 99 { return false }
         let tens = value / 10
@@ -200,6 +211,7 @@ implementation ReactorPlainHttp of PlainHttp {
     private function stamp(seconds: UnsignedWord, output: &mutable Slice<UInt8>) -> UnsignedWord
         imports B = Bytes effects { write(output) }
         ensures result == 0 or result == PLAIN_HTTP_DATE_BYTES
+        terminates
     {
         if output.len < PLAIN_HTTP_DATE_BYTES { return 0 }
         let mutable days = seconds / 86400
@@ -208,7 +220,10 @@ implementation ReactorPlainHttp of PlainHttp {
         let weekday = (days modulo 7 + 4) modulo 7
         let mutable year: UnsignedWord = 1970
         let mutable length = year_days(year)
-        while days >= length and year < 9999 invariant year <= 9999 {
+        while days >= length and year < 9999
+            invariant year <= 9999
+            decreases 9999 - to_natural(year)
+        {
             days = days - length
             year = year + 1
             length = year_days(year)
@@ -216,7 +231,10 @@ implementation ReactorPlainHttp of PlainHttp {
         if days >= length { return 0 }
         let mutable month: UnsignedWord = 0
         let mutable span = month_days(year, month)
-        while days >= span and month < 11 invariant month <= 11 {
+        while days >= span and month < 11
+            invariant month <= 11
+            decreases 11 - to_natural(month)
+        {
             days = days - span
             month = month + 1
             span = month_days(year, month)
@@ -239,6 +257,7 @@ implementation ReactorPlainHttp of PlainHttp {
         seconds: UnsignedWord) -> UnsignedWord
         imports B = Bytes effects { read(work), write(work) }
         ensures result == 0 or result == head_end or result == head_end + DATE_FIELD_BYTES
+        terminates
     {
         if seconds == 0 { return head_end }
         if head_end < 4 or head_end > OUTPUT_BYTES - DATE_FIELD_BYTES or start > work.len
@@ -692,6 +711,7 @@ implementation ReactorPlainHttp of PlainHttp {
         content_type: &Slice<UInt8>, fields: &Slice<UInt8>, body: &Slice<UInt8>) -> PlainReply
         imports H = Http, B = Bytes
         effects { read(work), write(work), read(content_type), read(fields), read(body) }
+        terminates
     {
         if work.len != PLAIN_HTTP_WORK_BYTES or exchange.peer > 1 { return PlainUnknownExchange }
         let mutable peer = load_peer(&work, exchange.peer)

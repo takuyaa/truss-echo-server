@@ -47,6 +47,7 @@ function access_numbers(fields: &mutable Slice<UInt64>, status: UInt16, request_
     imports L = StructuredLog
     effects { write(fields) }
     requires fields.len == 18
+    terminates
 {
     L.store_field(&mutable fields[0..6], L.unsigned_field(L.LogSpan { start: 0, end: 6 }, UInt64(status)));
     L.store_field(&mutable fields[6..12], L.unsigned_field(L.LogSpan { start: 6, end: 19 }, request_bytes));
@@ -57,6 +58,7 @@ function access_texts(fields: &mutable Slice<UInt64>, method: L.LogSpan, path: L
     imports L = StructuredLog
     effects { write(fields) }
     requires fields.len == 12
+    terminates
 {
     L.store_field(&mutable fields[0..6], L.string_field(L.LogSpan { start: 33, end: 39 }, method));
     L.store_field(&mutable fields[6..12], L.string_field(L.LogSpan { start: 39, end: 43 }, path));
@@ -68,6 +70,7 @@ function append(data: &mutable Slice<UInt8>, at: UnsignedWord, text: &Slice<UInt
     -> L.LogSpan
     imports L = StructuredLog, B = Bytes
     effects { write(data), read(text) }
+    terminates
 {
     let count: UnsignedWord = if text.len > limit { limit } else { text.len }
     let copied = B.copy(data, at, text, 0, count)

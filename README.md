@@ -89,11 +89,18 @@ A drain request is also recorded in the workspace, which is why `respond` and `d
 **Functional core, imperative shell.**
 Routing (`routing.truss`) and the parsing of configuration values (`config.truss`) are functions without I/O, so they are unit tested without a socket.
 `main.truss` loads the configuration, listens, runs the loop, logs, and shuts down.
+Answering a request is split the same way: `answer` builds the response, and `handle` writes the access log.
 
 **Verification by the compiler.**
 Slice bounds and contract postconditions are proved at compile time.
 For example, `next` guarantees that the offsets of the request it returns satisfy `path_start <= path_end <= target_end <= head_end <= body_end <= request.len`, and the application slices the body out under that guarantee, with no bounds check.
 The provider's proof is published as `package.proof`, and a consumer verifies its own code against it.
+
+Functions that do not touch the host carry `terminates`.
+For such a function the compiler proves that it always returns and that no index out of range, overflow, or failed conversion can stop it.
+In the application these are routing, configuration parsing, the assembly of log fields, and the assembly of the response (`answer`).
+In the contract, `field`, `respond`, `date`, `drain`, and `draining` make the same promise.
+Functions that touch environment variables, the clock, log output, or sockets cannot carry it, because the standard library operations they call do not promise termination. Indexing and arithmetic in those functions are checked at run time.
 
 **Operational properties.**
 

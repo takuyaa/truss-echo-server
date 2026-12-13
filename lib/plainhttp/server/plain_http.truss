@@ -114,6 +114,7 @@ contract PlainHttp {
             PlainInvalidReply => true,
             PlainReplyTooLarge => body.len > PLAIN_HTTP_BODY_BYTES or fields.len > PLAIN_HTTP_FIELD_BYTES,
         }
+        terminates
 
     // Write the HTTP date for a Unix time in seconds at the start of output.
     // The result is PLAIN_HTTP_DATE_BYTES, or zero when the output is too
@@ -121,13 +122,14 @@ contract PlainHttp {
     function date(seconds: UnsignedWord, output: &mutable Slice<UInt8>) -> UnsignedWord
         effects { write(output) }
         ensures result == 0 or (result == PLAIN_HTTP_DATE_BYTES and result <= output.len)
+        terminates
 
     // Stop admitting work. Requests already being received are still served,
     // every response closes its connection, and idle connections are closed.
     // Keep calling next until it reports PlainDrained. The request is
     // recorded in the workspace.
-    function drain(work: &mutable Slice<UInt8>) -> () effects { read(work), write(work) }
-    function draining(work: &Slice<UInt8>) -> Bool effects { read(work) }
+    function drain(work: &mutable Slice<UInt8>) -> () effects { read(work), write(work) } terminates
+    function draining(work: &Slice<UInt8>) -> Bool effects { read(work) } terminates
 
     // Close the listener and any remaining connections.
     function close(server: Server) -> Bool effects { host_io }

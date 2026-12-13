@@ -76,6 +76,11 @@ make fmt
   native build comes back, the whole provider replays under both compilers with `listen` taking scalar
   parameters and building the reactor in one private function, and an `ensures` on `token`.
 - `log.truss` is split into small functions to stay inside the proof-search budget.
+- Every function that does not touch the host claims `terminates`, in the application and in the
+  contract (`field`, `respond`, `date`, `drain`, `draining`). A function that calls `Env`, `Clock`,
+  `LogSink`, `Signal`, or the reactor cannot, because those operations do not promise it. That is why
+  `handle` in `main.truss` only routes, calls `answer`, and logs: the slicing and arithmetic live in
+  `answer` and `echo`, which are proved. Keep new request logic on the proved side.
 
 ## Testing notes
 
