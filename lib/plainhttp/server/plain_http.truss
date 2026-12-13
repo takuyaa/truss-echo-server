@@ -2,17 +2,20 @@
 //
 // The application owns the loop: call next until a request is ready, answer it
 // with respond, and call next again. The server never calls back into the
-// application and never allocates. All connection state lives in a workspace
-// the caller supplies.
+// application and never allocates. Requests are received into a request
+// buffer and all other connection state lives in a workspace, and the caller
+// supplies both.
 
 // One request head, one request or response body, and the extra response fields.
 const PLAIN_HTTP_HEAD_BYTES: UnsignedWord = 8192
 const PLAIN_HTTP_BODY_BYTES: UnsignedWord = 65536
 const PLAIN_HTTP_FIELD_BYTES: UnsignedWord = 1024
-// The request buffer passed to next: a head followed by its body.
-const PLAIN_HTTP_REQUEST_BYTES: UnsignedWord = 73728
+// The request buffer passed to next: for each of the two connections, a
+// head followed by its body. The server receives into it, so the caller
+// passes the same buffer to every call and does not write to it.
+const PLAIN_HTTP_REQUEST_BYTES: UnsignedWord = 147456
 // The workspace passed to every operation. It starts zeroed.
-const PLAIN_HTTP_WORK_BYTES: UnsignedWord = 282784
+const PLAIN_HTTP_WORK_BYTES: UnsignedWord = 135328
 // An HTTP date such as "Sun, 06 Nov 1994 08:49:37 GMT".
 const PLAIN_HTTP_DATE_BYTES: UnsignedWord = 29
 
@@ -31,13 +34,14 @@ enum PlainMethod { PlainGet, PlainPost, PlainHead, PlainOtherMethod }
 // serial number reject replies to requests that are no longer open.
 record PlainExchange { peer: UInt8, generation: UnsignedWord, serial: UnsignedWord }
 
-// Offsets into the request buffer. The head is request[0..head_end] and the
+// Offsets into the request buffer. The head is request[start..head_end] and the
 // body is request[head_end..body_end]. The path excludes the query, which
 // follows a '?' at path_end and stops at target_end. An empty path means "/".
 record PlainRequest {
     exchange: PlainExchange,
     method: PlainMethod,
     minor: UInt8,
+    start: UnsignedWord,
     path_start: UnsignedWord,
     path_end: UnsignedWord,
     target_end: UnsignedWord,
@@ -74,17 +78,19 @@ contract PlainHttp {
 
     // Make one turn of at most wait_milliseconds (capped at 50). Up to two
     // connections are served at a time and further clients wait in the listen
-    // backlog. A ready request is copied into the request buffer and stays
-    // open until respond accepts a reply for its exchange. Malformed or
-    // oversized requests are answered here and never reach the application.
+    // backlog. A ready request is reported where it was received in the
+    // request buffer. It stays open, and its bytes stay unchanged, until
+    // respond accepts a reply for its exchange. Malformed or oversized
+    // requests are answered here and never reach the application.
     function next(server: &mutable Server, work: &mutable Slice<UInt8>, request: &mutable Slice<UInt8>,
         timeouts: PlainTimeouts, wait_milliseconds: UInt32) -> PlainEvent
         effects { host_io, read(server), write(server), read(work), write(work), read(request), write(request) }
         ensures match result {
             PlainRequestReady(ready) => ready.exchange.peer < 2
+                and ready.start <= ready.path_start
                 and ready.path_start <= ready.path_end and ready.path_end <= ready.target_end
                 and ready.target_end <= ready.head_end and ready.head_end <= ready.body_end
-                and ready.body_end <= request.len and ready.head_end <= PLAIN_HTTP_HEAD_BYTES
+                and ready.body_end <= request.len and ready.head_end - ready.start <= PLAIN_HTTP_HEAD_BYTES
                 and ready.body_end - ready.head_end <= PLAIN_HTTP_BODY_BYTES,
             PlainWaiting => true,
             PlainDrained => true,

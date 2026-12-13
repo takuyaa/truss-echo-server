@@ -2,8 +2,8 @@
 // and shutdown. Request decisions are made in routing.truss.
 
 // PLAIN_HTTP_WORK_BYTES. A contract constant cannot size an array here.
-const WORK_BYTES: UnsignedWord = 282784
-const REQUEST_BYTES: UnsignedWord = 73728
+const WORK_BYTES: UnsignedWord = 135328
+const REQUEST_BYTES: UnsignedWord = 147456
 const TURN_MILLISECONDS: UInt32 = 50
 
 function monotonic() -> UnsignedWord imports C = Clock effects { host_io } {
@@ -38,13 +38,13 @@ record Answer { staged: Bool, request_bytes: UnsignedWord, response_bytes: Unsig
 function echo(work: &mutable Slice<UInt8>, request: &Slice<UInt8>, ready: &S.PlainRequest) -> S.PlainReply
     imports S = PlainHttp
     effects { read(work), write(work), read(request), read(ready) }
-    requires ready.head_end <= ready.body_end and ready.body_end <= request.len
+    requires ready.start <= ready.head_end and ready.head_end <= ready.body_end and ready.body_end <= request.len
     terminates
 {
-    let kind = S.field(&request[0..ready.head_end], &"content-type")
-    let typed = kind.found and kind.start < kind.end and kind.end <= ready.head_end
+    let kind = S.field(&request[ready.start..ready.head_end], &"content-type")
+    let typed = kind.found and kind.start < kind.end and kind.end <= ready.head_end - ready.start
     let first = if typed {
-        S.respond(work, ready.exchange, 200, &request[kind.start..kind.end],
+        S.respond(work, ready.exchange, 200, &request[ready.start + kind.start..ready.start + kind.end],
             &"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; sandbox\r\n",
             &request[ready.head_end..ready.body_end])
     } else {
@@ -67,7 +67,7 @@ function answer(work: &mutable Slice<UInt8>, request: &Slice<UInt8>, ready: &S.P
     -> Answer
     imports S = PlainHttp
     effects { read(work), write(work), read(request), read(ready) }
-    requires ready.head_end <= ready.body_end and ready.body_end <= request.len
+    requires ready.start <= ready.head_end and ready.head_end <= ready.body_end and ready.body_end <= request.len
     terminates
 {
     let request_bytes = ready.body_end - ready.head_end
@@ -124,12 +124,13 @@ function answer(work: &mutable Slice<UInt8>, request: &Slice<UInt8>, ready: &S.P
 function handle(work: &mutable Slice<UInt8>, request: &Slice<UInt8>, ready: &S.PlainRequest) -> ()
     imports S = PlainHttp
     effects { host_io, read(work), write(work), read(request), read(ready) }
-    requires ready.path_start <= ready.path_end and ready.path_end <= ready.head_end
-        and ready.head_end <= ready.body_end and ready.body_end <= request.len
+    requires ready.start <= ready.path_start and ready.path_start <= ready.path_end
+        and ready.path_end <= ready.head_end and ready.head_end <= ready.body_end and ready.body_end <= request.len
 {
     let outcome = decide(ready.method, &request[ready.path_start..ready.path_end])
     let sent = answer(work, request, ready, outcome)
-    log_request(&request[0..method_end(request)], &request[ready.path_start..ready.path_end], status_of(outcome),
+    let named = method_end(&request[ready.start..ready.head_end])
+    log_request(&request[ready.start..ready.start + named], &request[ready.path_start..ready.path_end], status_of(outcome),
         sent.request_bytes, sent.response_bytes, sent.staged);
 }
 

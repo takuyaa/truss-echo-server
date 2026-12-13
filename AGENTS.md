@@ -57,9 +57,10 @@ make fmt
 - A new package has to be added to `scripts/lock.sh`, in dependency order, to get its store and lock.
   A new contract or provider also goes in the `check` target of the Makefile, and a new test in the
   suite's `package.tests`.
-- The workspace size `PLAIN_HTTP_WORK_BYTES` (282784) is repeated as a literal in
-  `apps/echo-server/main.truss` and in the loopback test. Change them together. The offsets of the
-  shared state at the end of the workspace (`WALL_AT` … `TURN_AT`) are in the provider.
+- The workspace size `PLAIN_HTTP_WORK_BYTES` (135328) and the request buffer size
+  `PLAIN_HTTP_REQUEST_BYTES` (147456) are repeated as literals in `apps/echo-server/main.truss` and in
+  the loopback test. Change them together. The offsets of the shared state at the end of the workspace
+  (`WALL_AT` … `TURN_AT`) are in the provider.
 
 ## Design decisions
 
@@ -76,7 +77,13 @@ make fmt
   native build comes back, the whole provider replays under both compilers with `listen` taking scalar
   parameters and building the reactor in one private function, and an `ensures` on `token`.
 - `log.truss` is split into small functions to stay inside the proof-search budget.
-- The provider copies request and response bodies with its own `copy_bytes` and `copy_same`, not with the
+- The provider receives into the caller's request buffer, which has one input window for each
+  connection, and delivers a request where it lies (`PlainRequest.start`). An earlier version received
+  into the workspace and copied each request out, and that copy was a quarter of the server's time on a
+  64 KiB echo. The response body is still copied once, into the output window. Sending it from the
+  request buffer instead was tried and left out: it needs an operation that only an echo can use, and a
+  second send that makes small replies slower.
+- The provider copies response bodies with its own `copy_bytes` and `copy_same`, not with the
   standard `Bytes.copy`. The standard copy took 94% of the server's time on a 64 KiB echo. A loop with
   one plain index over slices cut to the range beforehand is about ten times faster with this compiler
   (the skill's `references/pitfalls.md` has the reduced case), so keep `copy_same` in that shape. The

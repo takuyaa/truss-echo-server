@@ -18,7 +18,7 @@ function refuses_bad_arguments(server: &mutable S.Server) -> Bool imports S = Pl
     effects { host_io, read(server), write(server) }
 {
     let mutable small: [UInt8; 64] = [0; 64]
-    let mutable request: [UInt8; 73728] = [0; 73728]
+    let mutable request: [UInt8; 147456] = [0; 147456]
     let storage = match S.next(server, &mutable small, &mutable request, timeouts(), 0) {
         PlainStorageInvalid => true,
         PlainRequestReady(_) => false,
@@ -26,7 +26,7 @@ function refuses_bad_arguments(server: &mutable S.Server) -> Bool imports S = Pl
         PlainDrained => false,
         PlainFailed(_) => false,
     }
-    let mutable work: [UInt8; 282784] = [0; 282784]
+    let mutable work: [UInt8; 135328] = [0; 135328]
     let stale = S.PlainExchange { peer: 0, generation: 7, serial: 1 }
     let unknown = match S.respond(&mutable work, stale, 200, &"text/plain", &"", &"x") {
         PlainUnknownExchange => true,
@@ -82,16 +82,17 @@ function formats_dates() -> Bool imports S = PlainHttp effects {} {
 function answer(work: &mutable Slice<UInt8>, request: &Slice<UInt8>, ready: &S.PlainRequest) -> Bool
     imports S = PlainHttp
     effects { read(work), write(work), read(request), read(ready) }
-    requires ready.path_start <= ready.path_end and ready.path_end <= ready.head_end
-        and ready.head_end <= ready.body_end and ready.body_end <= request.len
+    requires ready.start <= ready.path_start and ready.path_start <= ready.path_end
+        and ready.path_end <= ready.head_end and ready.head_end <= ready.body_end and ready.body_end <= request.len
 {
-    let wanted = S.field(&request[0..ready.head_end], &"x-echo")
+    let wanted = S.field(&request[ready.start..ready.head_end], &"x-echo")
     let reply = match ready.method {
         PlainPost => S.respond(work, ready.exchange, 200, &"text/plain", &"",
             &request[ready.head_end..ready.body_end]),
         PlainOtherMethod => S.respond(work, ready.exchange, 405, &"", &"Allow: GET, HEAD, POST\r\n", &""),
-        PlainGet => if wanted.found and wanted.end <= ready.head_end {
-            S.respond(work, ready.exchange, 200, &"text/plain", &"", &request[wanted.start..wanted.end])
+        PlainGet => if wanted.found and wanted.end <= ready.head_end - ready.start {
+            S.respond(work, ready.exchange, 200, &"text/plain", &"",
+                &request[ready.start + wanted.start..ready.start + wanted.end])
         } else {
             S.respond(work, ready.exchange, 200, &"text/plain", &"",
                 &request[ready.path_start..ready.path_end])
@@ -113,8 +114,8 @@ function serve(server: &mutable S.Server, pool: &mutable W.Pool) -> UInt8
     imports S = PlainHttp, W = ProcessWorkers
     effects { host_io, read(server), write(server), read(pool), write(pool) }
 {
-    let mutable work: [UInt8; 282784] = [0; 282784]
-    let mutable request: [UInt8; 73728] = [0; 73728]
+    let mutable work: [UInt8; 135328] = [0; 135328]
+    let mutable request: [UInt8; 147456] = [0; 147456]
     let started = now()
     let mutable exited = false
     let mutable status: UInt8 = 0

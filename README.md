@@ -83,7 +83,7 @@ The application depends only on the contract, and `bind` in `package.truss` sele
 
 **Fixed memory.**
 The library uses no callbacks and allocates nothing.
-The server owns only the sockets. The receive buffer, send buffer, and state of each connection live in a fixed-size workspace (about 276 KiB) that the caller passes in.
+The server owns only the sockets. Requests are received into a fixed-size request buffer (144 KiB), and the send buffer and state of each connection live in a fixed-size workspace (about 132 KiB). The caller passes in both, and a request is handed to the application where it was received, without a copy.
 A drain request is also recorded in the workspace, which is why `respond` and `drain` take no server argument.
 
 **Functional core, imperative shell.**
