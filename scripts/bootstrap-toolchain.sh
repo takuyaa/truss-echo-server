@@ -5,8 +5,8 @@
 # commit. Everything lands under .toolchain/ (ignored by Git); nothing outside
 # the repository is modified.
 #
-# Requirements: curl, tar, a C linker (Xcode command line tools on macOS), and
-# either Rust >= 1.89 on PATH or rustup (a project-local toolchain is installed).
+# Requirements: git, a C linker (Xcode command line tools on macOS), and either
+# Rust >= 1.89 on PATH or rustup (a project-local toolchain is installed).
 set -eu
 
 TRUSS_REPOSITORY=finiteloop/truss
@@ -47,13 +47,18 @@ if ! rust_is_usable; then
 fi
 log "using $(rustc --version)"
 
-if [ "$(cat "$source_dir/.truss-commit" 2>/dev/null || true)" != "$TRUSS_COMMIT" ]; then
-    log "downloading $TRUSS_REPOSITORY@$TRUSS_COMMIT"
+# The source is a checkout of the one pinned commit, fetched without history.
+source_is_current() {
+    [ -e "$source_dir/.git" ] && [ "$(git -C "$source_dir" rev-parse HEAD 2>/dev/null)" = "$TRUSS_COMMIT" ]
+}
+
+if ! source_is_current; then
+    command -v git >/dev/null 2>&1 || die "install git first"
+    log "fetching $TRUSS_REPOSITORY@$TRUSS_COMMIT"
     rm -rf "$source_dir"
-    mkdir -p "$source_dir"
-    curl -fsSL "https://codeload.github.com/$TRUSS_REPOSITORY/tar.gz/$TRUSS_COMMIT" \
-        | tar -xz -C "$source_dir" --strip-components=1
-    printf '%s\n' "$TRUSS_COMMIT" > "$source_dir/.truss-commit"
+    git init -q "$source_dir"
+    git -C "$source_dir" fetch -q --depth 1 "https://github.com/$TRUSS_REPOSITORY.git" "$TRUSS_COMMIT"
+    git -C "$source_dir" checkout -q --detach FETCH_HEAD
 fi
 
 # The installer refuses to overwrite, so a stale or partial install is removed first.

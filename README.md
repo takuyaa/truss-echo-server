@@ -15,7 +15,7 @@ scripts/e2e.sh                  end-to-end tests with curl and nc
 
 ## Usage
 
-You need `curl`, `tar`, a C linker, and `rustup` or Rust 1.89 or later.
+You need `git`, a C linker, and `rustup` or Rust 1.89 or later.
 Only macOS (arm64) has been tested, and the committed lock files are for that target.
 Truss has no binary distribution, so the toolchain is built into `.toolchain/` from source at a pinned commit, which takes a few minutes.
 
