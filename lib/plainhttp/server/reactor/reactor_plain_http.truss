@@ -45,6 +45,9 @@ implementation ReactorPlainHttp of PlainHttp {
         phase: UInt8, minor: UInt8, keep_alive: Bool, head_only: Bool, parsed: Bool, linger: Bool,
     }
 
+    // A calendar date. Months count from zero.
+    private record Civil { year: UnsignedWord, month: UnsignedWord, day: UnsignedWord }
+
     // The outcome of one socket wait. A failure carries the host error.
     private record Poll { ready: Bool, failed: Bool, error: UInt32 }
 
@@ -212,31 +215,6 @@ implementation ReactorPlainHttp of PlainHttp {
         }
     }
 
-    private function leap(year: UnsignedWord) -> Bool terminates {
-        (year modulo 4 == 0 and year modulo 100 != 0) or year modulo 400 == 0
-    }
-
-    private function year_days(year: UnsignedWord) -> UnsignedWord
-        ensures result == 365 or result == 366
-        terminates
-    {
-        if leap(year) { 366 } else { 365 }
-    }
-
-    // Months count from zero.
-    private function month_days(year: UnsignedWord, month: UnsignedWord) -> UnsignedWord
-        ensures result >= 28 and result <= 31
-        terminates
-    {
-        if month == 1 {
-            if leap(year) { 29 } else { 28 }
-        } else if month == 3 or month == 5 or month == 8 or month == 10 {
-            30
-        } else {
-            31
-        }
-    }
-
     private function two_digits(output: &mutable Slice<UInt8>, at: UnsignedWord, value: UnsignedWord) -> Bool
         effects { write(output) }
         terminates
@@ -250,45 +228,58 @@ implementation ReactorPlainHttp of PlainHttp {
         true
     }
 
-    // The civil date is found by walking whole years and then whole months
-    // from 1970, so every subtraction is guarded by the comparison before it.
+    // The civil date of a day counted from 1970-01-01, or None after the year
+    // 9999. There is no loop: days are counted from 0000-03-01, which puts a
+    // leap day at the end of its year and gives every 400 years, an era, the
+    // same 146097 days. The guards before the subtractions hold for every
+    // input.
+    private function civil(days: UnsignedWord) -> Option<Civil> terminates {
+        // 9999-12-31 is day 2932896.
+        if days > 2932896 { return None }
+        // 1970-01-01 is day 719468 from 0000-03-01.
+        let era = (days + 719468) / 146097
+        let era_day = (days + 719468) modulo 146097
+        // A year is 365 days once the leap days before this day are left out:
+        // one every 1460 days, except one every 36524, and the era's last day.
+        let leap_days = era_day / 1460 - era_day / 36524 + era_day / 146096
+        if leap_days > era_day { return None }
+        let era_year = (era_day - leap_days) / 365
+        let year_start = 365 * era_year + era_year / 4 - era_year / 100
+        if year_start > era_day { return None }
+        let year_day = era_day - year_start
+        // Counted from March, every five months have 153 days.
+        let march_month = (5 * year_day + 2) / 153
+        let month_start = (153 * march_month + 2) / 5
+        if march_month > 11 or month_start > year_day { return None }
+        let day = year_day - month_start + 1
+        // January and February belong to the next calendar year.
+        if march_month >= 10 {
+            Some(Civil { year: era * 400 + era_year + 1, month: march_month - 10, day: day })
+        } else {
+            Some(Civil { year: era * 400 + era_year, month: march_month + 2, day: day })
+        }
+    }
+
     private function stamp(seconds: UnsignedWord, output: &mutable Slice<UInt8>) -> UnsignedWord
         imports B = Bytes effects { write(output) }
         ensures result == 0 or result == PLAIN_HTTP_DATE_BYTES
         terminates
     {
         if output.len < PLAIN_HTTP_DATE_BYTES { return 0 }
-        let mutable days = seconds / 86400
+        let days = seconds / 86400
         let clock = seconds modulo 86400
         // 1970-01-01 was a Thursday. Sunday is day zero.
         let weekday = (days modulo 7 + 4) modulo 7
-        let mutable year: UnsignedWord = 1970
-        let mutable length = year_days(year)
-        while days >= length and year < 9999
-            invariant year <= 9999
-            decreases 9999 - to_natural(year)
-        {
-            days = days - length
-            year = year + 1
-            length = year_days(year)
+        let date = match civil(days) {
+            Some(found) => found,
+            None => { return 0 },
         }
-        if days >= length { return 0 }
-        let mutable month: UnsignedWord = 0
-        let mutable span = month_days(year, month)
-        while days >= span and month < 11
-            invariant month <= 11
-            decreases 11 - to_natural(month)
-        {
-            days = days - span
-            month = month + 1
-            span = month_days(year, month)
-        }
-        if days >= span or weekday > 6 { return 0 }
+        if weekday > 6 or date.month > 11 { return 0 }
         let written = B.copy(output, 0, &"Sun, 00 Jan 0000 00:00:00 GMT", 0, PLAIN_HTTP_DATE_BYTES).ok
             and B.copy(output, 0, &"SunMonTueWedThuFriSat", weekday * 3, 3).ok
-            and two_digits(output, 5, days + 1)
-            and B.copy(output, 8, &"JanFebMarAprMayJunJulAugSepOctNovDec", month * 3, 3).ok
-            and two_digits(output, 12, year / 100) and two_digits(output, 14, year modulo 100)
+            and two_digits(output, 5, date.day)
+            and B.copy(output, 8, &"JanFebMarAprMayJunJulAugSepOctNovDec", date.month * 3, 3).ok
+            and two_digits(output, 12, date.year / 100) and two_digits(output, 14, date.year modulo 100)
             and two_digits(output, 17, clock / 3600) and two_digits(output, 20, (clock modulo 3600) / 60)
             and two_digits(output, 23, clock modulo 60)
         if written { PLAIN_HTTP_DATE_BYTES } else { 0 }

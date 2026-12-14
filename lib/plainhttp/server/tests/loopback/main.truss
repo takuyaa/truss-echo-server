@@ -77,6 +77,70 @@ function formats_dates() -> Bool imports S = PlainHttp effects {} {
         and S.date(0, &mutable short) == 0
 }
 
+function leap_year(year: UnsignedWord) -> Bool {
+    (year modulo 4 == 0 and year modulo 100 != 0) or year modulo 400 == 0
+}
+
+// Months count from zero.
+function days_in(year: UnsignedWord, month: UnsignedWord) -> UnsignedWord {
+    if month == 1 {
+        if leap_year(year) { 29 } else { 28 }
+    } else if month == 3 or month == 5 or month == 8 or month == 10 {
+        30
+    } else {
+        31
+    }
+}
+
+function number_at(text: &Slice<UInt8>, at: UnsignedWord) -> UnsignedWord effects { read(text) } {
+    UnsignedWord(text[at] - '0') * 10 + UnsignedWord(text[at + 1] - '0')
+}
+
+// The server computes a date from the day count without a loop. Walk the
+// calendar one day at a time to the end of 9999 and compare every date, at a
+// time of day that changes with the day.
+function matches_calendar() -> Bool imports S = PlainHttp effects {} {
+    let months = "JanFebMarAprMayJunJulAugSepOctNovDec"
+    let weekdays = "SunMonTueWedThuFriSat"
+    let mutable out: [UInt8; 29] = [0; 29]
+    let mutable year: UnsignedWord = 1970
+    let mutable month: UnsignedWord = 0
+    let mutable day: UnsignedWord = 1
+    // 1970-01-01 was a Thursday. Sunday is day zero.
+    let mutable weekday: UnsignedWord = 4
+    let mutable count: UnsignedWord = 0
+    while count <= 2932896 {
+        let clock = (count * 7919) modulo 86400
+        if S.date(count * 86400 + clock, &mutable out) != 29 { return false }
+        if out[0] != weekdays[weekday * 3] or out[1] != weekdays[weekday * 3 + 1]
+            or out[2] != weekdays[weekday * 3 + 2] or out[3] != ',' or out[4] != ' ' or out[7] != ' '
+            or out[8] != months[month * 3] or out[9] != months[month * 3 + 1] or out[10] != months[month * 3 + 2]
+            or out[11] != ' ' or out[16] != ' ' or out[19] != ':' or out[22] != ':' or out[25] != ' '
+            or out[26] != 'G' or out[27] != 'M' or out[28] != 'T'
+        {
+            return false
+        }
+        if number_at(&out, 5) != day or number_at(&out, 12) * 100 + number_at(&out, 14) != year
+            or number_at(&out, 17) != clock / 3600 or number_at(&out, 20) != (clock modulo 3600) / 60
+            or number_at(&out, 23) != clock modulo 60
+        {
+            return false
+        }
+        weekday = (weekday + 1) modulo 7
+        day = day + 1
+        if day > days_in(year, month) {
+            day = 1
+            month = month + 1
+            if month == 12 {
+                month = 0
+                year = year + 1
+            }
+        }
+        count = count + 1
+    }
+    year == 10000 and month == 0 and day == 1
+}
+
 // GET and HEAD answer with the X-Echo field when present and the path
 // otherwise. POST answers with the request body.
 function answer(work: &mutable Slice<UInt8>, request: &Slice<UInt8>, ready: &S.PlainRequest) -> Bool
@@ -147,7 +211,7 @@ function serve(server: &mutable S.Server, pool: &mutable W.Pool) -> UInt8
 
 function main() -> UInt8 imports S = PlainHttp, W = ProcessWorkers effects { host_io } {
     if finds_fields() == false { return 1 }
-    if formats_dates() == false { return 4 }
+    if formats_dates() == false or matches_calendar() == false { return 4 }
     let mutable server = S.listen(S.PlainAddress { first: 127, second: 0, third: 0, fourth: 1 }, 0)
     let port = S.local_port(&server)
     if S.listen_error(&server) != 0 or port == 0 { S.close(server); return 2 }

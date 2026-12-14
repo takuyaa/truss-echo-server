@@ -321,6 +321,14 @@ Code `source.206`, exit status 4. The reduced causes:
   field made publication reject a private function that only borrowed the resource. Holding the
   nested resource alone and keeping the other state in caller-supplied bytes avoided it.
 
+- **A function that grows** can cross the same limit on its own (observed twice, not reduced). A
+  `terminates` function of straight-line arithmetic with about fifteen locals was rejected, and the
+  same statements in two functions, one returning a record to the other, were accepted. A private
+  function with six parameters, four of them slices, was rejected once two word parameters were added,
+  and accepted as a second function with seven parameters and one slice fewer. An early `return` that makes
+  the rest unreachable also makes the message go away, so it is no use for finding the statement at
+  fault. Split the function.
+
 The same message with no function named, and exit status 1, has a different cause: the contract
 declares an `opaque resource type` and its own package has no `package.proof` yet. Run
 `truss proof update` on the contract's package first. `scripts/try-provider.sh` does.

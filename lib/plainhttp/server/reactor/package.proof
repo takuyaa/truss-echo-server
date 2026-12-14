@@ -1,47 +1,47 @@
 truss-proof-v1
 
 claim operation ReactorPlainHttp.close {
-  subject 32454c6d4496d8db516ae9f181ab26e4e55fd81a19f3068276ea667dd3989f2b
+  subject 0bc61daf62217315934b8171989e7f219d6febdc37570b4a36f7e65d4bdf31cd
 }
 
 claim operation ReactorPlainHttp.date {
-  subject 3d4fc2ad72e52af8e1ab1e7f72e3a31cc28d15fabf5eaaf4beb83135afd6e106
+  subject c84a11fe001a3969ce35dfb7b3d0c0c2298234dc8fbeedf07b53a3ed02ce6537
 }
 
 claim operation ReactorPlainHttp.drain {
-  subject 27ac2a7dff6e3d18a0587e7590220b29233983ecacbf12c4193d3437c70c65da
+  subject df560e8adcc38907400b26d66699b6ef1a4a9a3af546f63def2137055b6cacf6
 }
 
 claim operation ReactorPlainHttp.draining {
-  subject 35a886e4bf46febecfe9f2ca1100731655ede7d3f9f8b5fcdb32628c5a399466
+  subject 4adc2927f2d0a772176f45d117aafdd70165e90f1a9fc3375b3668a1b34fed50
 }
 
 claim operation ReactorPlainHttp.field {
-  subject 8e070b7c961c4ca51ea9e9513a7f624461b502e603ae2e627cf7bfce4eb4df20
+  subject 1c92ed398030f56c3c1509021b24ea7f28d7bd00fae67e26cf7f698d172e322b
 }
 
 claim operation ReactorPlainHttp.listen {
-  subject de760aa0a60b31c46785e9882ba6fe5b7baae5252a476e751937035b346dbe56
+  subject 035fcdb6d63b5cc403dac63451072b042738783932d66806cb8a3f09cf727790
 }
 
 claim operation ReactorPlainHttp.listen_error {
-  subject da437a975fdd5de3df4da98d9daed17c9757b1a8c14d58ee6b93e615416168cf
+  subject 3e4411c64138de4f7e0878d3ff46e3ca13a0504a8986c608b934148b43050668
 }
 
 claim operation ReactorPlainHttp.local_port {
-  subject bdbd4e9882c6e0193617bf987e76770c99935501174816079026fc3f8d15a076
+  subject 7ee52036962d4d659b488849f7c60a76a9fa58475d76057c8e88082227c2f7db
 }
 
 claim operation ReactorPlainHttp.next {
-  subject 5dc754392d08ed66632cfa2efeb4cb54fab9cd0753d3b037522a9a84e76f4d63
+  subject bc979867ff0eb6c72851fef717808d3479f978f083d6e66c0ab9b567efc4584a
 }
 
 claim operation ReactorPlainHttp.respond {
-  subject ab5887f43587b95a4fcd903ce9d105ae376ba3bc2c594740f3308df17d2b17eb
+  subject 009dab966091aaef9bb0c021a722790117eca237a47eb6e4c91fcb0d47a927be
 }
 
 claim support ReactorPlainHttp.absorb {
-  subject ebf7d344405885b59ceeee954e220344ef295052952be91a721585d08d95c637
+  subject c4ef205cdd895fb15e38aafe50b800e42b21bf318b48b8e6283b49ac658e2914
   root 0c5fdd567e722e196cb41569564cfaab1b83357b5caf4b7a8cff783b3710113b
   root 4605e3c7f32d6b4d5fe622822a43958fde2c86dc68f923f3a25101d0f1708862
   root 4c0e5af05c63cc38c41f6be4c6f57170bba89d33fff7d7435ded8573ad9b19aa
@@ -49,11 +49,11 @@ claim support ReactorPlainHttp.absorb {
 }
 
 claim support ReactorPlainHttp.admit {
-  subject 73c40f61ecd008d739e601fc1b73a4530f539816c93cdd21f3c6757650f2a1d6
+  subject 6d85d414a1c6f154c620acc71c7db720858e6c42e8c5f8d37f7643a138594754
 }
 
 claim support ReactorPlainHttp.advance {
-  subject 7a5de510b24c5ed15768441fc8583dbdaaf68983125cdec2be5e553e73988396
+  subject 805af7e2f70ee8697037fdbc95c729f727b649f2d03607bfb035b405d672b923
   root 7b8470ce25fa4f21771d4869791f3ff9bfa78eeebd89fe5e80c827222a28a88e
   root 68da0746d1defe64ae5ee548ccebb82200c3ccbf48b42d64240c019cbf0f59ab
   root ff41139e6063e02feadb8d4a6701547ede74b0b0c14fbd58119585b801aff97f
@@ -61,37 +61,51 @@ claim support ReactorPlainHttp.advance {
 }
 
 claim support ReactorPlainHttp.after {
-  subject aa1f4523c5c10be2796daab5e3fa681436b2d76110fbeb580cfef4cf0f1bb091
+  subject 1348aedcf359bd0a0b53ba339f3ab6fb9b9dd0dc8bc9c302564df32bacea634b
 }
 
 claim support ReactorPlainHttp.arm {
-  subject 359dd964fe7d1128396facc70d3aa613fcaa22830f981de937c163118dd70aa1
+  subject de65a12397fb5dd4308c559153a64052d7ddc2931ef3a87968ce007b3f8eddd4
 }
 
 claim support ReactorPlainHttp.begin {
-  subject f4218617f983abcf64f848bde6a6690aea9da4173504861d4a87c7d8809edbef
+  subject 0f4a23892068633fa2c3b1ba49fb688152c0658951e35c16d1d275654a2893f7
 }
 
 claim support ReactorPlainHttp.bit {
-  subject 55b9163e77110f68501a56126281a490ec6d677a50fcf07d435863de32fa8c48
+  subject 90e58ee33dab5f57bce38f6cb1dbc37ca1a83af1864a30908c5b726b7a473c91
 }
 
 claim support ReactorPlainHttp.byte {
-  subject 9b7a76651555db180a3e50f8ac63b1ba2701f6095c7910a5ccdf83edf5d8091a
+  subject 59e2112d51dd88d76cb163726728ce24f4232be73ad9e56beda8097ff9fd4f11
+}
+
+claim support ReactorPlainHttp.civil {
+  subject 2b40c5e7bf0a9ac70ac7ebf824dd3bacb39ee0a4cb044a972aa92b3e8b81d553
+  root a4504d3f4198025de0746c7aaba4403e3aa19b806e181eb820ab32a9ef4deb67
+  root 22c631f0553cfe23c0fd661cfd4a583edc78a49cb1085142de9358a2b1232e23
+  root d02cc2373f16bee753d713d1b5f137371d389d7c6fb96f832b77fb0325dc2704
+  root 2780cbe58a7a56daf85a571c08aa99c605de8fbd579f1ff4cdee9a5b66444a96
+  root a1b56f8ce50e72badf473873bb0b82184c61461b89179f9e65bb930970e4ca2a
+  root 4527c135045457e3290e5b636e0de0aad952caac7dd2ea782b60abbf5bac38c9
+  root 7f9c7399cf9104429788924ae15b9ac2506bfd3ef3fab4c62677fda9a2e40310
+  root 6bc19c6a6c090a53ff715074b1b1c3e28718346e22b846b1ea5e3bfad88daea4
+  root 8d051e546b34fb917fd1dcbc23cf607a321ed81bce209d8370d1370aaf03e336
+  root 6b2f6113fc11949a796837dba3c1b88b3f29a3a470045c7a8aad7814061ea3bc
 }
 
 claim support ReactorPlainHttp.copy_bytes {
-  subject d35464d5cc17f58fd268892b3af7de4770f54eedea77eb754bc51f106e9407e3
+  subject 7f7da8cb3d14780eb064f0175238eb71fd6440bc39fd8250b1c46d527f09053a
   root a7ea71a40d421101f9098f6ee110ca73a1d86efa729985572c84f98a3362e668
   root 2e1118d52327a5a2312276ef8d80e3c9c5a31f1a6a10bd5ed6124a85c089c6c9
 }
 
 claim support ReactorPlainHttp.copy_same {
-  subject 738399d7c9a2679bf9fe53ba79f080fa69d723f4136614bebe94447618030a83
+  subject 863099589c809f85d38129e8cc9a3725eee22c2e03dcef973675107600abeaa0
 }
 
 claim support ReactorPlainHttp.dated {
-  subject 5f7f847a02695094df541d708a2a87267de29cb1ebb0c425b417e45e0d7be1ab
+  subject aa50bd502bc71a5423e61dfd44349ba6fbd679468e53fdb5b9470351c6db57d4
   root 8eca1e66d8c2cad7d3aa032f60ab1c6824876d1e08edcc8cfc9b49f2998109ab
   root 20e46667d65505e96cca020482a4808d6be5d7a7052efaf25f8cb7ee4182a78c
   root 47f6efe935a407e9e931d9fc6e9565a4e4b46fb3e450d7e79f4c22e6b06065e5
@@ -106,7 +120,7 @@ claim support ReactorPlainHttp.dated {
 }
 
 claim support ReactorPlainHttp.deliver {
-  subject 987bb5023562ec1894b5d37770cce8c3238683637abfde6e1dd73cbd27c89d88
+  subject f7a745fe2f73c27d559368119c761e8133290ee46d0bbc07efb5c9ee41e9c131
   root 446e7594c5bb854c08f7ada8580ebc82900061cd11a678a9bfcbeeaaefdc9995
   root dcd09eadb6c121638f1d7efaffe776182628c9c6d59b1e4536982d339fdad8ff
   root a1867ddfffd11ea3842d78bb1a7b29dd7a304efe6c5fa9d66381da2193f466a5
@@ -176,7 +190,7 @@ claim support ReactorPlainHttp.deliver {
 }
 
 claim support ReactorPlainHttp.discard {
-  subject d3ef91d3fa9d38c3e253869a82d7f59e4be82ece64706771e927eb53bc2978d6
+  subject 3d7c4ba07c7f6f41ccc9b16d5d8d7eee4319b7f60080cc0d9c307a22993284b1
   root 43bcad6bfd3c314d9d11d2c49ca91f5074fae2d8ae2e850e041b97d42371c71c
   root 882ee4e15d4c84b6904e9b2e05af96a8ebf7cc26ebf5522948ed70ee00e0992f
   root cdd36aa8aada70963d7a087a0e23702dd08c262364878fc8d525b3dc71f52613
@@ -188,11 +202,11 @@ claim support ReactorPlainHttp.discard {
 }
 
 claim support ReactorPlainHttp.draining_now {
-  subject 9e3836ff7f46bc3f0a3bab53fd019e95649f7c273ce03ed63787eb703ae8c066
+  subject 491d35ac0cf5da46184339e3f007cc7fcc911e0f7a24e4aad842f57b0b31efd7
 }
 
 claim support ReactorPlainHttp.flush {
-  subject cd63abc64c1c87acfe9b8f778682bb4efcbe2798a390aaf3f2277757f07ddddc
+  subject b30bf9e60bd8b01516e1962ade8b49e246beb43261ed419cda3d5c0d4edff930
   root 5408b3e21e5f788cf03354a5d070f9c22e25e937e4c78db266327e43d5935008
   root ac19efb16c68ef47b635254f68d4b5079bfd0102c09a8431ab6d626d0376db68
   root fe0b733c03813e9f3fbca2eef27eb0420c63315635a9064cb7c1343eb0a4dbf4
@@ -212,82 +226,74 @@ claim support ReactorPlainHttp.flush {
 }
 
 claim support ReactorPlainHttp.idle_peer {
-  subject 1506df71c2625e252a622bfd4418eb04c226dedf36d815cf94b925fbbb9f4c27
+  subject 42f705e3ddb67e6144621e7cca11c2c89616f70082437fdd647dc08e2366ad01
 }
 
 claim support ReactorPlainHttp.inbox {
-  subject aa70f93a7f8d3d551ad732fb993d3333a49ebec3d6531566fecdb25c7e92b4c2
-}
-
-claim support ReactorPlainHttp.leap {
-  subject 7abd2c9131f65ee346a0977fe5d185f70059b60d4f4b849b43ff578abac9f9ad
+  subject bfd3c437835b47692ee03c8dd8eea437ed1ab7ef66405aef21925da8ff4d3de5
 }
 
 claim support ReactorPlainHttp.load_peer {
-  subject 0e0aaef6cfcb56d4ccd4ac8bb0425c129f319996717ecfc0169a929eaef2f7d0
+  subject 1ba5e69858dfb1206083577546d4998c4dd8bd332e32360239b56e612eedf5c5
 }
 
 claim support ReactorPlainHttp.lower {
-  subject 4533d36bd8cb0c3281b03298ee061bfaa5e7fd7a775f5ab988a56b09121760dd
+  subject ecd5525365adcdfeca3c7313a9dbc715605ab9288cb12028a65b51d28e5ab41a
 }
 
 claim support ReactorPlainHttp.method {
-  subject 5cab92e6f6d492985807f877bfe08ac6b55f9bae7f9c52440806103ad8d8a4a0
+  subject 76114b6f58b3ce8fd46a5ee5177d2be7152b43c9224847e088377f8832632ff3
 }
 
 claim support ReactorPlainHttp.monotonic {
-  subject 7e91f29c74dd238078180a87ba2340c7679a9966f3893067795dcaadb7c39c5b
-}
-
-claim support ReactorPlainHttp.month_days {
-  subject f5b88bbb0ba9bd1a8f236fd9959f45a509b0cb308d713efc4d9db6ee4865c514
+  subject 1e4e140ced870ca2a7e0ac31c4db62414e18be63d13783b880ed74a0d39ebd9d
 }
 
 claim support ReactorPlainHttp.nanoseconds {
-  subject d1318b2432b4502952de4657183db2d03e149a3547984a09dd9362dc247231ca
+  subject 64fbd65126a5005206fccb1eda70ca77da84e2cf9311b79b061f20e4b4f39237
 }
 
 claim support ReactorPlainHttp.poll {
-  subject f85a06220f0a5ab544c3c8ea96edd028460da6c38457b56aa80b98a846e3f015
+  subject 9fd5b2748ef42e46159eba3e2c4848f29bef720b3d7d65ce439278aa3f5c0fd9
 }
 
 claim support ReactorPlainHttp.reject {
-  subject 2d2faa06b902ec8826996573c9fa9d62203803c10492937c8bed86e2793cf83b
+  subject 5cd52c34d13572d0271a84b8accbef9575f3ba634f49c872a71ecf8bba94d33f
 }
 
 claim support ReactorPlainHttp.retire {
-  subject d0bbb656d40e5f59d1f3ef38a548fdcc4a0c094c3281bedc2b8755bea3a0bb9e
+  subject aed70ee85f9ac296aa5fa0ab3a17ac5f38da75ecec49ab7eb816b01da125b5e8
 }
 
 claim support ReactorPlainHttp.row {
-  subject 81d1127c3d14eddcaa3ff9c43ede7cf2baa1dcaf46ee2daf8d77ed61b670b880
+  subject 3ab9a894ba49e626ffa34dfb7664ae4264c49b26ace3045af15b2d69fb86c582
 }
 
 claim support ReactorPlainHttp.same_name {
-  subject 45334822d23211c4efd605e7517fc355fc79b32feee8c43943a89691e80360f1
+  subject 2e46d5331e9e7e17d4aa4cf47bd317aa67b1428c4c24b90d33886f078033200e
   root 10394544198cdfa03e4a6066b3a26d9a1f245279a58b58bfa6d60d44ecd7dd90
   root dea4d8b13dd88c5b9d8a5ba8a5a67f23b8ec1699359ba807a11b1dff347636dc
   root 329dd52f91a7d0a09da119707fedc5f8f56b8033e0fd218334b44192e4288a7c
 }
 
 claim support ReactorPlainHttp.scan {
-  subject 1e33661f9a112221d94789eb5facc2f9414fa9578b5720a44c65c82b7b08ccf5
+  subject 338b5c05048d3212f0cafab91e8427cdc17ce590f231fb2ae4f6862b67bca0a3
 }
 
 claim support ReactorPlainHttp.set_byte {
-  subject eddd67f6da001c126ccd58b4624ab65855b6ba18d19caec8947827e3314e3fef
+  subject 5b7c7176a2b9d08a5543436e9fbddd439f52edb19856fadc899db885256d1bd7
 }
 
 claim support ReactorPlainHttp.set_word {
-  subject 5019cdc7291d27b6b71538250c8866a05c2a4fed550ec967300ea96b63f486d8
+  subject 01cbaeb1e9e5332cbb5fb5f8f84061db9dfa75b2036ef0c7f676f346a5a02159
 }
 
 claim support ReactorPlainHttp.settle {
-  subject 4dc806cab68368601a4c543cfd3cc864ee557e6619fd9a6fc73f35e616d6e6f3
+  subject 0df05eb3fa46ba67679925064bcb0963818f3a3ee4fcbb6a846369cda9c1c555
 }
 
 claim support ReactorPlainHttp.stage {
-  subject 0618220e3cbb42e6535a95e44958c248dcea633f7835602a02ab1edf602677a9
+  subject d5611be2bf4bff4db00295d9caf280cdc19e9ec2e6337161c70538ff89088c01
   root ddded76c8ebbdedb2ea03070843ec5d0e6584c752ad2cd77c5bdd639ea9e5452
   root cbe65731ff748dac33b1410726e65cbcd7280bd886aa85f53142bf6d562fc6c6
   root 94b43385d52cb058dc7718f554a3f323d9ffdf45cf4cb1eb44f9a697f277f731
@@ -327,47 +333,43 @@ claim support ReactorPlainHttp.stage {
 }
 
 claim support ReactorPlainHttp.stamp {
-  subject 4a2a5a62ed695cbcc9f12b6aed1432d9497859c27b1aca619108aec001f874f2
+  subject be283d8f77419b05c50b267997e9c90b3aed35f4be642fdbb4fa9d017f0cf652
 }
 
 claim support ReactorPlainHttp.store_peer {
-  subject aab799d24e6b8d89b12b59176efbcd9616e7686c24817f7557932978a557532b
+  subject bdc413ced9b7cfa33f99bff5c5f69b99c75881647c5ddbb7690e780b9d836472
 }
 
 claim support ReactorPlainHttp.token {
-  subject 658eeb058b6bad6580e2d1e48d8efc4e89d28c736b7bd11e701c2d8d98908152
+  subject 31f1784143dda95c0aac2ce6c335f6c376e6c34c5ee04984e4d331a149f082e1
 }
 
 claim support ReactorPlainHttp.transfer {
-  subject f8e3a1b79646103bbeccdc251fd21eab4ebaae2289017e2553b551383d091232
+  subject 65eed8dd8160bccc6c9d397e8aa3889be20a79a8baac5a315eb433c43a962e57
 }
 
 claim support ReactorPlainHttp.turn {
-  subject 7508498c0b8ef0c86dad316a20ffb185ec712453536e7106b3456cc0e061d226
+  subject 4cdc48125c8116e8f2d1c1e06b2c7abccfc06137fed171a95100e0bb22cd8311
 }
 
 claim support ReactorPlainHttp.two_digits {
-  subject 96bfee46624698f8ef5b1675fe81cf5d053503fb0a59ac0bc4c1343573d154bb
+  subject b28679ab111669b63ffc9bbee4864eaa7defc70be17c2e8dfc53608e7122089a
 }
 
 claim support ReactorPlainHttp.unused {
-  subject 6862d5bade9eb1f6d3d5c89e724e4799395c2099d4816f4d0e4fc72b844243c6
+  subject 80c0b159e9d944a6d080ffd7f736b03ffdbd3621f2d8ab12edc1e10d7b83328d
 }
 
 claim support ReactorPlainHttp.wall {
-  subject 86bf7c703e4540787bcd188e4e07fa25585b54e36f11786a808273b5340a62aa
+  subject 7d2018f70ce20319d6c52d8e936ceadda46be0b44a03f49cfc7db020717bbfd6
 }
 
 claim support ReactorPlainHttp.window {
-  subject 9ba0aef46d0995a5f2311c51c17d90cffee83fc92972c414771776f117c30069
+  subject da13f637be398fe35ad02a609871d3c76af75cb8a596d7fc5000559252953611
 }
 
 claim support ReactorPlainHttp.word {
-  subject 683108a1bc3f913a49efe691a680898c87645167a7313e08c415949b3bc233cf
-}
-
-claim support ReactorPlainHttp.year_days {
-  subject ac7d01d4742b0f6b8dd006c3628122a4422c8eb3f4365b269ec38a267be0dc54
+  subject 646562f867bdf704c9d5e6433c32e666a2c2ed2cf893e2481c8c35c21e927155
 }
 
 witness affine 446e7594c5bb854c08f7ada8580ebc82900061cd11a678a9bfcbeeaaefdc9995 for 0070740924b97cf906ef54648573aab07347e2be5753e866f3b7ee2f46cc99f4 {
@@ -388,6 +390,14 @@ witness affine dcd09eadb6c121638f1d7efaffe776182628c9c6d59b1e4536982d339fdad8ff 
   combine 1 * @5 + 1 * @2
   combine 1 * @4 + 1 * @6
   combine 1 * @7 + 1 * @3
+}
+
+witness affine a4504d3f4198025de0746c7aaba4403e3aa19b806e181eb820ab32a9ef4deb67 for 026f30bcf509c886059b40034d1de240d2da1d0aa2685edb54d72ce861353e4c {
+  premise 52
+  premise 56
+  negated-goal
+  combine 1 * @2 + 400 * @0
+  combine 1 * @3 + 1 * @1
 }
 
 witness affine a1867ddfffd11ea3842d78bb1a7b29dd7a304efe6c5fa9d66381da2193f466a5 for 02831ea1247311652271bafcc53e562528b3b38f23635e8e4eb8ee3131c2caa7 {
@@ -654,6 +664,18 @@ witness affine bac84ec0525b0289542ad7b9dd2a2758aa7bb7ccfb3fd38ff18ead3b8ea42f21 
   combine 1 * @3 + 1 * @0
 }
 
+witness affine 22c631f0553cfe23c0fd661cfd4a583edc78a49cb1085142de9358a2b1232e23 for 3d64e9991e4a2dcfa84c119b2c9c7a9940636986befe45d09caae93459166487 {
+  premise 21
+  premise 23
+  premise 25
+  premise 28
+  negated-goal
+  combine 1 * @3 + 1 * @1
+  combine 1 * @2 + 1 * @4
+  combine 100 * @6 + 1 * @5
+  combine 1 * @0 + 1 * @7
+}
+
 witness affine 4c3469d5d01ff06a0b7ef0bdd6d710e6af090c1d54f89ed403064494c5cb9ca0 for 415abcf39990ea1e65769fbea88ca46344a0362929fb902289a9dc8b3853e15a {
   premise 37
   premise 38
@@ -798,6 +820,18 @@ witness affine db977b1395126b9286e3b721de711768a6dc49c3f3e8c5fdf395a93a7df1f0a5 
   combine 1 * @3 + 1 * @0
 }
 
+witness affine d02cc2373f16bee753d713d1b5f137371d389d7c6fb96f832b77fb0325dc2704 for 59a9e6bb4fc96b4e176e756e1270ca77ff9ecc23c943cef997632019bdc75cef {
+  premise 1
+  premise 2
+  premise 40
+  premise 43
+  negated-goal
+  combine 1 * @0 + 1 * @3
+  combine 1 * @1 + 1 * @2
+  combine 1 * @6 + 5 * @4
+  combine 1 * @5 + 1 * @7
+}
+
 witness affine 79c5035f043d8a3e260635d014302c296f8446bb2700a1b7896b49a55c73478f for 5a68fc26fd994b75754e2506d4b906ea0c2a040a7afe7c6f90a65f940f1bc85e {
   premise 12
   premise 17
@@ -912,6 +946,24 @@ witness affine 19139b89ca4e5d7ebbd2c2dfd786fda606c9ad68cb09a729adceac898c02190f 
   negated-goal
   combine 1 * @2 + 1 * @1
   combine 1 * @0 + 1 * @3
+}
+
+witness affine 2780cbe58a7a56daf85a571c08aa99c605de8fbd579f1ff4cdee9a5b66444a96 for 6ccd8707a03da0c0180773aa4206fe29100ca5e3011ab92182048a7b5a222d75 {
+  premise 10
+  premise 13
+  premise 17
+  premise 22
+  premise 30
+  premise 35
+  premise 38
+  negated-goal
+  combine 1 * @3 + 1 * @0
+  combine 1 * @7 + 1 * @6
+  combine 1 * @1 + 1 * @8
+  combine 365 * @9 + 1 * @10
+  combine 1 * @11 + 1 * @5
+  combine 1 * @2 + 1 * @12
+  combine 1 * @13 + 1 * @4
 }
 
 witness affine 9eb9ecb9d863a2d498db8c958ab8be8ef8f9e9b9f0855525daccd6f4383211c6 for 6e34170599eb256413d57828f01c3d4cd93df53138ab3d85f911a9e17e3ba5a6 {
@@ -1190,6 +1242,16 @@ witness affine 1d61ebaa53d0060066798cd85d265738b416b450d2a8cb0324dbc4ea68750ba6 
   combine 1 * @3 + 1 * @0
 }
 
+witness affine a1b56f8ce50e72badf473873bb0b82184c61461b89179f9e65bb930970e4ca2a for 9152190fd242037ea572721c0a48bd4552102fa01c4beadff30baf2e6ccb196f {
+  premise 12
+  premise 23
+  premise 25
+  negated-goal
+  combine 1 * @3 + 1 * @2
+  combine 1 * @0 + 1 * @4
+  combine 1 * @5 + 1 * @1
+}
+
 witness affine 721cfd6e210b77a615318b009dab42fa6485855090960ec07f28159f00f52694 for 92caa33df1eec340290b1fe8fb26c02c457f7dbcf2740dfb1b62538b9ba001b0 {
   premise 12
   premise 15
@@ -1322,6 +1384,14 @@ witness affine 8a65e0a94e95f508610c3534d6048a52d1f8197369f4bc70106a60fe499c6b27 
   combine 1 * @0 + 1 * @1
   combine 1 * @3 + 1 * @4
   combine 1 * @5 + 1 * @2
+}
+
+witness affine 4527c135045457e3290e5b636e0de0aad952caac7dd2ea782b60abbf5bac38c9 for b4e723769b058a7f0b3b81aa5ce6b589f70959c10a9a78d101a2f805ea7a0e49 {
+  premise 52
+  premise 56
+  negated-goal
+  combine 1 * @2 + 400 * @0
+  combine 1 * @3 + 1 * @1
 }
 
 witness affine 13dd763cc3b1320765e32d4d708882da15305aad5d8a8e7fa1b07d76d56e8b3b for b51027cd2dfa1764dcd66441908d797e2f20169718cadbe0689f900a23025203 {
@@ -1566,6 +1636,24 @@ witness affine 44cb0224101a93b1139930d788037f94f6770f796346a71cf3ebd53737de0299 
   combine 1 * @11 + 1 * @5
 }
 
+witness affine 7f9c7399cf9104429788924ae15b9ac2506bfd3ef3fab4c62677fda9a2e40310 for d71d820c1761b142358685d32f9b1a758c68000c2d0a743ec2a699cf82758025 {
+  premise 3
+  premise 16
+  premise 26
+  premise 32
+  premise 40
+  premise 42
+  premise 44
+  negated-goal
+  combine 1 * @0 + 1 * @3
+  combine 1 * @2 + 1 * @7
+  combine 1 * @8 + 1 * @5
+  combine 1 * @9 + 1 * @6
+  combine 1 * @1 + 1 * @10
+  combine 1 * @12 + 1 * @4
+  combine 1 * @13 + 1 * @11
+}
+
 witness affine 29a6c28949a45ffc6de3845873567c17d5eafbaeab6374d24dde73e27b86da43 for d80e64862e77fb80f97ff18a848ed3d5987f8f7942805fef54582f87c88679f7 {
   premise 40
   premise 71
@@ -1672,6 +1760,20 @@ witness affine 1154f55ffddf3f29fe45fef06d9adc050fa5d4ee69a2ae0fb1047255eb7b58c4 
   combine 1 * @3 + 1 * @0
 }
 
+witness affine 6bc19c6a6c090a53ff715074b1b1c3e28718346e22b846b1ea5e3bfad88daea4 for e414ae54cfad270fde4471dbfedaf1e9c51487b4f43c406ce73d77ce3f758137 {
+  premise 3
+  premise 5
+  premise 7
+  premise 11
+  premise 12
+  negated-goal
+  combine 1 * @0 + 1 * @4
+  combine 1 * @3 + 1 * @2
+  combine 1 * @6 + 1460 * @5
+  combine 9131 * @8 + 365 * @7
+  combine 1 * @1 + 1 * @9
+}
+
 witness affine cb7cae79e572b98fbc63159e7d287222511e9e8e948446306f513761fe4b077e for e679cca7a449d51083b7ee6e86bcf5021e5335b89db5d057ed45a523ac5e6af0 {
   premise 14
   premise 41
@@ -1690,6 +1792,24 @@ witness affine c5b43c419892b5d82c5e6d781d9d82332e32c1f85de301923880d47ba7e4c0bf 
   combine 1 * @5 + 1 * @2
   combine 1 * @4 + 1 * @6
   combine 1 * @7 + 1 * @3
+}
+
+witness affine 8d051e546b34fb917fd1dcbc23cf607a321ed81bce209d8370d1370aaf03e336 for ed1ade39fdfba01156a9dc0c8cf0b664b42d0b4f5a5dd3dfc940afab22f3d867 {
+  premise 3
+  premise 16
+  premise 26
+  premise 32
+  premise 40
+  premise 42
+  premise 44
+  negated-goal
+  combine 1 * @0 + 1 * @3
+  combine 1 * @2 + 1 * @7
+  combine 1 * @8 + 1 * @5
+  combine 1 * @9 + 1 * @6
+  combine 1 * @1 + 1 * @10
+  combine 1 * @12 + 1 * @4
+  combine 1 * @13 + 1 * @11
 }
 
 witness affine 0b1f0297bb32d6c702613382b735b1d52675a4d9477d8acc1122a52f3ca75d18 for f04e70004eb6474d3517254b70e748c528d8375fd3d78868a1c92e3d06050f7e {
@@ -1756,6 +1876,14 @@ witness affine 352353da251b1e11bbc5f53b1c2bd543ca5a76ef02cd79a3f9fe789683cda3c5 
   negated-goal
   combine 1 * @2 + 1 * @1
   combine 1 * @0 + 1 * @3
+}
+
+witness affine 6b2f6113fc11949a796837dba3c1b88b3f29a3a470045c7a8aad7814061ea3bc for fa344937857b7d5a783dfb60bfa4b092ba52c0e084cc303c3c9b3be39dcf9595 {
+  premise 52
+  premise 56
+  negated-goal
+  combine 1 * @2 + 400 * @0
+  combine 1 * @3 + 1 * @1
 }
 
 witness affine bead9279db6ad590b87939748d2f06e2b83a2fcfdfa3719742020e9c2f22aef4 for fa37bbc72ebad36e185f50e591aa2d60ee5f1f0d90828c54bd0e54bc74ade147 {

@@ -77,6 +77,12 @@ make fmt
   native build comes back, the whole provider replays under both compilers with `listen` taking scalar
   parameters and building the reactor in one private function, and an `ensures` on `token`.
 - `log.truss` is split into small functions to stay inside the proof-search budget.
+- The HTTP date is computed from the day count without a loop (`civil` in the provider). An earlier
+  version walked the years from 1970 and took twice as long for a date in 2026.
+  The guards before the subtractions in `civil` never fire, and the checker is not asked to prove that:
+  the loopback test (`matches_calendar`) compares every day to the end of 9999 with a calendar walked
+  one day at a time. `civil` is apart from `stamp` because proof publication rejected the two written
+  as one function.
 - The provider receives into the caller's request buffer, which has one input window for each
   connection, and delivers a request where it lies (`PlainRequest.start`). An earlier version received
   into the workspace and copied each request out, and that copy was a quarter of the server's time on a
