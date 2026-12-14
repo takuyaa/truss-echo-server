@@ -321,11 +321,13 @@ Code `source.206`, exit status 4. The reduced causes:
   field made publication reject a private function that only borrowed the resource. Holding the
   nested resource alone and keeping the other state in caller-supplied bytes avoided it.
 
-- **A function that grows** can cross the same limit on its own (observed twice, not reduced). A
+- **A function that grows** can cross the same limit on its own (observed three times, not reduced). A
   `terminates` function of straight-line arithmetic with about fifteen locals was rejected, and the
   same statements in two functions, one returning a record to the other, were accepted. A private
   function with six parameters, four of them slices, was rejected once two word parameters were added,
-  and accepted as a second function with seven parameters and one slice fewer. An early `return` that makes
+  and accepted as a second function with seven parameters and one slice fewer. A function of about
+  thirty lines was rejected once one call in it took a record of thirteen fields by value, and accepted
+  with its second half moved to a function of its own. An early `return` that makes
   the rest unreachable also makes the message go away, so it is no use for finding the statement at
   fault. Split the function.
 

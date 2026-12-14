@@ -83,6 +83,12 @@ make fmt
   the loopback test (`matches_calendar`) compares every day to the end of 9999 with a calendar walked
   one day at a time. `civil` is apart from `stamp` because proof publication rejected the two written
   as one function.
+- A step loads a peer's state row once (`load_peer`) and passes the record by value to the functions
+  that continue the step (`flush`, `parse`, `deliver`, `absorb`). `advance` loads it again only after a
+  send, which changes the row. An earlier version loaded the row again in each of these functions, and
+  a small request took 7% more CPU time. For the same reason `parse` leaves an empty input window
+  alone instead of storing that it was parsed. `parse` is apart from `advance` because proof
+  publication rejected `advance` once it passed the record to `flush`.
 - The provider receives into the caller's request buffer, which has one input window for each
   connection, and delivers a request where it lies (`PlainRequest.start`). An earlier version received
   into the workspace and copied each request out, and that copy was a quarter of the server's time on a
